@@ -9,6 +9,8 @@ import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 
 import javax.crypto.SecretKey;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -51,12 +53,49 @@ public class JwtService {
 
         Object userId = extractAllClaims(token).get("userId");
 
-        if (!(userId instanceof Number)) {
+        if (!(userId instanceof Number number)) {
             throw new IllegalArgumentException(
                     "JWT does not contain a valid user ID");
         }
 
-        return ((Number) userId).longValue();
+        try {
+            long parsedUserId;
+
+            if (number instanceof BigDecimal decimal) {
+                parsedUserId = decimal.longValueExact();
+            } else if (number instanceof BigInteger integer) {
+                parsedUserId = integer.longValueExact();
+            } else if (number instanceof Double
+                    || number instanceof Float) {
+
+                double value = number.doubleValue();
+
+                if (!Double.isFinite(value)
+                        || value != Math.rint(value)
+                        || value > Long.MAX_VALUE
+                        || value < Long.MIN_VALUE) {
+                    throw new IllegalArgumentException(
+                            "JWT does not contain a valid user ID");
+                }
+
+                parsedUserId = (long) value;
+
+            } else {
+                parsedUserId = number.longValue();
+            }
+
+            if (parsedUserId <= 0) {
+                throw new IllegalArgumentException(
+                        "JWT user ID must be greater than zero");
+            }
+
+            return parsedUserId;
+
+        } catch (ArithmeticException exception) {
+            throw new IllegalArgumentException(
+                    "JWT does not contain a valid user ID",
+                    exception);
+        }
     }
 
     public String extractRole(String token) {
@@ -76,7 +115,9 @@ public class JwtService {
         try {
             Claims claims = extractAllClaims(token);
 
-            return username.equals(claims.getSubject())
+            return username != null
+                    && username.equals(claims.getSubject())
+                    && claims.getExpiration() != null
                     && claims.getExpiration().after(new Date());
 
         } catch (JwtException | IllegalArgumentException exception) {

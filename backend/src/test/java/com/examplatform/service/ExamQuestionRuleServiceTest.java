@@ -326,4 +326,64 @@ class ExamQuestionRuleServiceTest {
 
                 verify(ruleRepository, never()).saveAll(anyList());
         }
+
+        @Test
+        void configureRulesShouldRejectScheduledExam() {
+
+                exam.setStatus(ExamStatus.SCHEDULED);
+
+                when(examRepository.findById(1L))
+                                .thenReturn(Optional.of(exam));
+
+                assertThrows(
+                                IllegalStateException.class,
+                                () -> ruleService.configureRules(
+                                                1L,
+                                                List.of(
+                                                                new ExamQuestionRuleRequest(
+                                                                                Difficulty.EASY, 5)),
+                                                teacherAuthentication));
+
+                verifyNoInteractions(ruleRepository, questionRepository);
+        }
+
+        @Test
+        void configureRulesShouldRejectLiveExam() {
+
+                exam.setStatus(ExamStatus.LIVE);
+
+                when(examRepository.findById(1L))
+                                .thenReturn(Optional.of(exam));
+
+                assertThrows(
+                                IllegalStateException.class,
+                                () -> ruleService.configureRules(
+                                                1L,
+                                                List.of(
+                                                                new ExamQuestionRuleRequest(
+                                                                                Difficulty.EASY, 5)),
+                                                teacherAuthentication));
+
+                verifyNoInteractions(ruleRepository, questionRepository);
+        }
+
+        @Test
+        void configureRulesShouldRejectCompletedExam() {
+
+                exam.setStatus(ExamStatus.COMPLETED);
+
+                when(examRepository.findById(1L))
+                                .thenReturn(Optional.of(exam));
+
+                assertThrows(
+                                IllegalStateException.class,
+                                () -> ruleService.configureRules(
+                                                1L,
+                                                List.of(
+                                                                new ExamQuestionRuleRequest(
+                                                                                Difficulty.EASY, 5)),
+                                                teacherAuthentication));
+
+                verifyNoInteractions(ruleRepository, questionRepository);
+        }
 }

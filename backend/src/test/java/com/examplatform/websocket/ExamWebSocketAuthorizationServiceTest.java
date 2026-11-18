@@ -13,6 +13,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -20,130 +21,209 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class ExamWebSocketAuthorizationServiceTest {
 
-    @Mock
-    private ExamRepository examRepository;
+        @Mock
+        private ExamRepository examRepository;
 
-    @Mock
-    private ExamAssignmentRepository examAssignmentRepository;
+        @Mock
+        private ExamAssignmentRepository examAssignmentRepository;
 
-    private ExamWebSocketAuthorizationService authorizationService;
+        private ExamWebSocketAuthorizationService authorizationService;
 
-    @BeforeEach
-    void setUp() {
-        authorizationService = new ExamWebSocketAuthorizationService(
-                examRepository,
-                examAssignmentRepository);
-    }
+        @BeforeEach
+        void setUp() {
 
-    @Test
-    void shouldAllowAdminToAccessAnyExam() {
+                authorizationService = new ExamWebSocketAuthorizationService(
+                                examRepository,
+                                examAssignmentRepository);
+        }
 
-        boolean result = authorizationService.canAccessExam(
-                1L,
-                "ADMIN",
-                100L);
+        @Test
+        void shouldAllowAdminToAccessExistingExam() {
 
-        assertTrue(result);
+                when(examRepository.existsById(100L)).thenReturn(true);
 
-        verifyNoInteractions(
-                examRepository,
-                examAssignmentRepository);
-    }
+                boolean result = authorizationService.canAccessExam(
+                                1L,
+                                "ADMIN",
+                                100L);
 
-    @Test
-    void shouldAllowTeacherToAccessOwnExam() {
+                assertTrue(result);
 
-        when(examRepository.existsByIdAndCreatedById(10L, 5L))
-                .thenReturn(true);
+                verify(examRepository).existsById(100L);
 
-        boolean result = authorizationService.canAccessExam(
-                5L,
-                "TEACHER",
-                10L);
+                verifyNoInteractions(examAssignmentRepository);
+        }
 
-        assertTrue(result);
+        @Test
+        void shouldRejectAdminAccessToNonexistentExam() {
 
-        verify(examRepository).existsByIdAndCreatedById(10L, 5L);
-    }
+                when(examRepository.existsById(100L)).thenReturn(false);
 
-    @Test
-    void shouldRejectTeacherAccessToAnotherTeachersExam() {
+                boolean result = authorizationService.canAccessExam(
+                                1L,
+                                "ADMIN",
+                                100L);
 
-        when(examRepository.existsByIdAndCreatedById(10L, 5L))
-                .thenReturn(false);
+                assertFalse(result);
 
-        boolean result = authorizationService.canAccessExam(
-                5L,
-                "TEACHER",
-                10L);
+                verify(examRepository).existsById(100L);
 
-        assertFalse(result);
-    }
+                verifyNoInteractions(examAssignmentRepository);
+        }
 
-    @Test
-    void shouldAllowStudentWithActiveExamAssignment() {
+        @Test
+        void shouldAllowTeacherToAccessOwnExam() {
 
-        when(examAssignmentRepository
-                .existsByExamIdAndStudentIdAndActiveTrue(10L, 20L))
-                .thenReturn(true);
+                when(examRepository.existsByIdAndCreatedById(10L, 5L))
+                                .thenReturn(true);
 
-        boolean result = authorizationService.canAccessExam(
-                20L,
-                "STUDENT",
-                10L);
+                boolean result = authorizationService.canAccessExam(
+                                5L,
+                                "TEACHER",
+                                10L);
 
-        assertTrue(result);
-    }
+                assertTrue(result);
 
-    @Test
-    void shouldRejectStudentWithoutActiveExamAssignment() {
+                verify(examRepository).existsByIdAndCreatedById(10L, 5L);
+        }
 
-        when(examAssignmentRepository
-                .existsByExamIdAndStudentIdAndActiveTrue(10L, 20L))
-                .thenReturn(false);
+        @Test
+        void shouldRejectTeacherAccessToAnotherTeachersExam() {
 
-        boolean result = authorizationService.canAccessExam(
-                20L,
-                "STUDENT",
-                10L);
+                when(examRepository.existsByIdAndCreatedById(10L, 5L))
+                                .thenReturn(false);
 
-        assertFalse(result);
-    }
+                boolean result = authorizationService.canAccessExam(
+                                5L,
+                                "TEACHER",
+                                10L);
 
-    @Test
-    void shouldRejectInvalidRole() {
+                assertFalse(result);
+        }
 
-        boolean result = authorizationService.canAccessExam(
-                20L,
-                "INVALID_ROLE",
-                10L);
+        @Test
+        void shouldAllowStudentWithActiveExamAssignment() {
 
-        assertFalse(result);
+                when(examAssignmentRepository
+                                .existsByExamIdAndStudentIdAndActiveTrue(10L, 20L))
+                                .thenReturn(true);
 
-        verifyNoInteractions(
-                examRepository,
-                examAssignmentRepository);
-    }
+                boolean result = authorizationService.canAccessExam(
+                                20L,
+                                "STUDENT",
+                                10L);
 
-    @Test
-    void shouldRejectNullUserId() {
+                assertTrue(result);
+        }
 
-        boolean result = authorizationService.canAccessExam(
-                null,
-                "STUDENT",
-                10L);
+        @Test
+        void shouldRejectStudentWithoutActiveExamAssignment() {
 
-        assertFalse(result);
-    }
+                when(examAssignmentRepository
+                                .existsByExamIdAndStudentIdAndActiveTrue(10L, 20L))
+                                .thenReturn(false);
 
-    @Test
-    void shouldRejectNullExamId() {
+                boolean result = authorizationService.canAccessExam(
+                                20L,
+                                "STUDENT",
+                                10L);
 
-        boolean result = authorizationService.canAccessExam(
-                20L,
-                "STUDENT",
-                null);
+                assertFalse(result);
+        }
 
-        assertFalse(result);
-    }
+        @Test
+        void shouldRejectInvalidRole() {
+
+                boolean result = authorizationService.canAccessExam(
+                                20L,
+                                "INVALID_ROLE",
+                                10L);
+
+                assertFalse(result);
+
+                verifyNoInteractions(
+                                examRepository,
+                                examAssignmentRepository);
+        }
+
+        @Test
+        void shouldRejectNullUserId() {
+
+                boolean result = authorizationService.canAccessExam(
+                                null,
+                                "STUDENT",
+                                10L);
+
+                assertFalse(result);
+
+                verifyNoInteractions(
+                                examRepository,
+                                examAssignmentRepository);
+        }
+
+        @Test
+        void shouldRejectNullExamId() {
+
+                boolean result = authorizationService.canAccessExam(
+                                20L,
+                                "STUDENT",
+                                null);
+
+                assertFalse(result);
+
+                verifyNoInteractions(
+                                examRepository,
+                                examAssignmentRepository);
+        }
+
+        @Test
+        void shouldRejectNullRole() {
+
+                boolean result = authorizationService.canAccessExam(
+                                20L,
+                                null,
+                                10L);
+
+                assertFalse(result);
+
+                verifyNoInteractions(
+                                examRepository,
+                                examAssignmentRepository);
+        }
+
+        @Test
+        void shouldRejectNonPositiveUserId() {
+
+                assertFalse(authorizationService.canAccessExam(
+                                0L,
+                                "ADMIN",
+                                10L));
+
+                assertFalse(authorizationService.canAccessExam(
+                                -1L,
+                                "ADMIN",
+                                10L));
+
+                verifyNoInteractions(
+                                examRepository,
+                                examAssignmentRepository);
+        }
+
+        @Test
+        void shouldRejectNonPositiveExamId() {
+
+                assertFalse(authorizationService.canAccessExam(
+                                1L,
+                                "ADMIN",
+                                0L));
+
+                assertFalse(authorizationService.canAccessExam(
+                                1L,
+                                "ADMIN",
+                                -1L));
+
+                verifyNoInteractions(
+                                examRepository,
+                                examAssignmentRepository);
+        }
 }

@@ -1,7 +1,9 @@
 
 package com.examplatform.websocket;
 
+import com.examplatform.entity.AppUser;
 import com.examplatform.enums.Role;
+import com.examplatform.repository.UserRepository;
 import com.examplatform.security.JwtService;
 
 import org.springframework.messaging.Message;
@@ -27,13 +29,16 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
             "^/app/exams/(\\d+)/(submit|progress)$");
 
     private final JwtService jwtService;
+    private final UserRepository userRepository;
     private final ExamWebSocketAuthorizationService authorizationService;
 
     public WebSocketAuthInterceptor(
             JwtService jwtService,
+            UserRepository userRepository,
             ExamWebSocketAuthorizationService authorizationService) {
 
         this.jwtService = jwtService;
+        this.userRepository = userRepository;
         this.authorizationService = authorizationService;
     }
 
@@ -92,25 +97,45 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
 
         String username = jwtService.extractUsername(token);
 
-        if (!jwtService.isTokenValid(token, username)) {
+        if (username == null || username.isBlank()
+                || !jwtService.isTokenValid(token, username)) {
+
             throw new IllegalArgumentException(
                     "Invalid or expired JWT token");
         }
 
         Long userId = jwtService.extractUserId(token);
-        String role = jwtService.extractRole(token);
+        String tokenRole = jwtService.extractRole(token);
 
-        try {
-            Role.valueOf(role);
-        } catch (IllegalArgumentException exception) {
+        AppUser databaseUser = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "User account does not exist"));
+
+        if (!databaseUser.isEnabled()) {
             throw new IllegalArgumentException(
-                    "Invalid user role in JWT token");
+                    "User account is disabled");
+        }
+
+        if (databaseUser.getEmail() == null
+                || !databaseUser.getEmail().equalsIgnoreCase(username)) {
+
+            throw new IllegalArgumentException(
+                    "JWT identity does not match the user account");
+        }
+
+        Role databaseRole = databaseUser.getRole();
+
+        if (databaseRole == null
+                || !databaseRole.name().equals(tokenRole)) {
+
+            throw new IllegalArgumentException(
+                    "JWT role does not match the current user role");
         }
 
         Principal principal = new WebSocketUserPrincipal(
-                userId,
-                username,
-                role);
+                databaseUser.getId(),
+                databaseUser.getEmail(),
+                databaseRole.name());
 
         accessor.setUser(principal);
     }
@@ -150,6 +175,18 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
         } catch (NumberFormatException exception) {
             throw new IllegalArgumentException(
                     "Invalid exam ID");
+        }
+
+        String destinationType = matcher.group(2);
+
+        boolean sensitiveDestination = "submissions".equals(destinationType)
+                || "progress".equals(destinationType);
+
+        if (sensitiveDestination
+                && Role.STUDENT.name().equals(user.getRole())) {
+
+            throw new IllegalArgumentException(
+                    "Students cannot access submission or progress broadcasts");
         }
 
         boolean allowed = authorizationService.canAccessExam(

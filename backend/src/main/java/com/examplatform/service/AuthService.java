@@ -16,8 +16,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
+
 @Service
 public class AuthService {
+
+    private static final int MIN_PASSWORD_LENGTH = 8;
+    private static final int MAX_BCRYPT_PASSWORD_BYTES = 72;
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
@@ -27,6 +32,7 @@ public class AuthService {
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
             JwtService jwtService) {
+
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
@@ -35,23 +41,51 @@ public class AuthService {
     @Transactional
     public AuthResponse register(RegisterRequest request) {
 
-        if (request.fullName() == null ||
-                request.fullName().isBlank()) {
-            throw new IllegalArgumentException("Full name is required");
+        if (request == null) {
+            throw new IllegalArgumentException(
+                    "Registration details are required");
         }
 
-        if (request.email() == null ||
-                !request.email().matches("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$")) {
-            throw new IllegalArgumentException("Enter a valid email address");
+        if (request.fullName() == null
+                || request.fullName().isBlank()) {
+            throw new IllegalArgumentException(
+                    "Full name is required");
         }
 
-        if (request.password() == null ||
-                request.password().length() < 8) {
+        String fullName = request.fullName().trim();
+
+        if (fullName.length() < 2 || fullName.length() > 100) {
+            throw new IllegalArgumentException(
+                    "Full name must contain between 2 and 100 characters");
+        }
+
+        if (request.email() == null
+                || !request.email().matches(
+                        "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$")) {
+            throw new IllegalArgumentException(
+                    "Enter a valid email address");
+        }
+
+        String email = request.email().trim().toLowerCase();
+
+        if (email.length() > 254) {
+            throw new IllegalArgumentException(
+                    "Email cannot exceed 254 characters");
+        }
+
+        if (request.password() == null
+                || request.password().length() < MIN_PASSWORD_LENGTH) {
             throw new IllegalArgumentException(
                     "Password must contain at least 8 characters");
         }
 
-        String email = request.email().trim().toLowerCase();
+        int passwordBytes = request.password()
+                .getBytes(StandardCharsets.UTF_8).length;
+
+        if (passwordBytes > MAX_BCRYPT_PASSWORD_BYTES) {
+            throw new IllegalArgumentException(
+                    "Password cannot exceed 72 bytes");
+        }
 
         if (userRepository.existsByEmailIgnoreCase(email)) {
             throw new IllegalArgumentException(
@@ -59,7 +93,7 @@ public class AuthService {
         }
 
         AppUser user = new AppUser();
-        user.setFullName(request.fullName().trim());
+        user.setFullName(fullName);
         user.setEmail(email);
         user.setPassword(passwordEncoder.encode(request.password()));
         user.setRole(Role.STUDENT);
@@ -76,7 +110,9 @@ public class AuthService {
 
     public LoginResponse login(LoginRequest request) {
 
-        if (request.email() == null || request.password() == null) {
+        if (request == null
+                || request.email() == null
+                || request.password() == null) {
             throw new ResponseStatusException(
                     HttpStatus.UNAUTHORIZED,
                     "Invalid email or password");
@@ -89,8 +125,10 @@ public class AuthService {
                         HttpStatus.UNAUTHORIZED,
                         "Invalid email or password"));
 
-        if (!user.isEnabled() ||
-                !passwordEncoder.matches(request.password(), user.getPassword())) {
+        if (!user.isEnabled()
+                || !passwordEncoder.matches(
+                        request.password(),
+                        user.getPassword())) {
             throw new ResponseStatusException(
                     HttpStatus.UNAUTHORIZED,
                     "Invalid email or password");

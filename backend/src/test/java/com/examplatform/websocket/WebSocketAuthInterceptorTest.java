@@ -1,6 +1,9 @@
 
 package com.examplatform.websocket;
 
+import com.examplatform.entity.AppUser;
+import com.examplatform.enums.Role;
+import com.examplatform.repository.UserRepository;
 import com.examplatform.security.JwtService;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -16,10 +19,13 @@ import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 
+import java.util.Optional;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -32,6 +38,9 @@ class WebSocketAuthInterceptorTest {
         private JwtService jwtService;
 
         @Mock
+        private UserRepository userRepository;
+
+        @Mock
         private ExamWebSocketAuthorizationService authorizationService;
 
         private WebSocketAuthInterceptor interceptor;
@@ -40,11 +49,94 @@ class WebSocketAuthInterceptorTest {
 
         @BeforeEach
         void setUp() {
+
                 interceptor = new WebSocketAuthInterceptor(
                                 jwtService,
+                                userRepository,
                                 authorizationService);
 
                 channel = mock(MessageChannel.class);
+        }
+
+        private AppUser createEnabledUser(
+                        Long userId,
+                        String email,
+                        Role role) {
+
+                AppUser user = mock(AppUser.class);
+
+                when(user.getId()).thenReturn(userId);
+                when(user.getEmail()).thenReturn(email);
+                when(user.getRole()).thenReturn(role);
+                when(user.isEnabled()).thenReturn(true);
+
+                return user;
+        }
+
+        private Message<byte[]> createConnectMessage(String token) {
+
+                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+
+                if (token != null) {
+                        accessor.addNativeHeader(
+                                        "Authorization",
+                                        token.startsWith("Bearer ")
+                                                        ? token
+                                                        : "Bearer " + token);
+                }
+
+                accessor.setLeaveMutable(true);
+
+                return MessageBuilder.createMessage(
+                                new byte[0],
+                                accessor.getMessageHeaders());
+        }
+
+        private Message<byte[]> createSubscriptionMessage(
+                        WebSocketUserPrincipal principal,
+                        String destination) {
+
+                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+
+                accessor.setUser(principal);
+                accessor.setDestination(destination);
+                accessor.setLeaveMutable(true);
+
+                return MessageBuilder.createMessage(
+                                new byte[0],
+                                accessor.getMessageHeaders());
+        }
+
+        private Message<byte[]> createSendMessage(
+                        WebSocketUserPrincipal principal,
+                        String destination) {
+
+                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SEND);
+
+                accessor.setUser(principal);
+                accessor.setDestination(destination);
+                accessor.setLeaveMutable(true);
+
+                return MessageBuilder.createMessage(
+                                new byte[0],
+                                accessor.getMessageHeaders());
+        }
+
+        private void mockValidJwt(
+                        String token,
+                        String email,
+                        Long userId,
+                        Role role) {
+
+                when(jwtService.extractUsername(token)).thenReturn(email);
+                when(jwtService.isTokenValid(token, email)).thenReturn(true);
+                when(jwtService.extractUserId(token)).thenReturn(userId);
+                when(jwtService.extractRole(token)).thenReturn(role.name());
+
+                AppUser user = createEnabledUser(userId, email, role);
+
+                when(userRepository.findById(userId))
+                                .thenReturn(Optional.of(user));
         }
 
         @Test
@@ -53,23 +145,15 @@ class WebSocketAuthInterceptorTest {
                 String token = "valid-test-token";
                 String username = "student@example.com";
 
-                when(jwtService.extractUsername(token)).thenReturn(username);
-                when(jwtService.isTokenValid(token, username)).thenReturn(true);
-                when(jwtService.extractUserId(token)).thenReturn(10L);
-                when(jwtService.extractRole(token)).thenReturn("STUDENT");
+                mockValidJwt(token, username, 10L, Role.STUDENT);
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
-
-                accessor.addNativeHeader("Authorization", "Bearer " + token);
-                accessor.setLeaveMutable(true);
-
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
+                Message<byte[]> message = createConnectMessage(token);
 
                 Message<?> result = interceptor.preSend(message, channel);
 
                 assertEquals(message, result);
+
+                StompHeaderAccessor accessor = StompHeaderAccessor.wrap(message);
 
                 WebSocketUserPrincipal principal = assertInstanceOf(
                                 WebSocketUserPrincipal.class,
@@ -78,39 +162,32 @@ class WebSocketAuthInterceptorTest {
                 assertEquals(10L, principal.getUserId());
                 assertEquals(username, principal.getEmail());
                 assertEquals("STUDENT", principal.getRole());
+
+                verify(userRepository).findById(10L);
         }
 
         @Test
         void shouldRejectConnectionWhenAuthorizationHeaderIsMissing() {
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
-
-                accessor.setLeaveMutable(true);
-
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
+                Message<byte[]> message = createConnectMessage(null);
 
                 assertThrows(
                                 IllegalArgumentException.class,
                                 () -> interceptor.preSend(message, channel));
+
+                verifyNoInteractions(jwtService, userRepository);
         }
 
         @Test
         void shouldRejectConnectionWithInvalidAuthorizationFormat() {
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
-
-                accessor.addNativeHeader("Authorization", "Invalid token");
-                accessor.setLeaveMutable(true);
-
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
+                Message<byte[]> message = createConnectMessage("Invalid token");
 
                 assertThrows(
                                 IllegalArgumentException.class,
                                 () -> interceptor.preSend(message, channel));
+
+                verifyNoInteractions(userRepository);
         }
 
         @Test
@@ -122,14 +199,114 @@ class WebSocketAuthInterceptorTest {
                 when(jwtService.extractUsername(token)).thenReturn(username);
                 when(jwtService.isTokenValid(token, username)).thenReturn(false);
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+                Message<byte[]> message = createConnectMessage(token);
 
-                accessor.addNativeHeader("Authorization", "Bearer " + token);
-                accessor.setLeaveMutable(true);
+                assertThrows(
+                                IllegalArgumentException.class,
+                                () -> interceptor.preSend(message, channel));
 
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
+                verifyNoInteractions(userRepository);
+        }
+
+        @Test
+        void shouldRejectConnectionWhenUserDoesNotExist() {
+
+                String token = "valid-test-token";
+
+                when(jwtService.extractUsername(token))
+                                .thenReturn("student@example.com");
+                when(jwtService.isTokenValid(token, "student@example.com"))
+                                .thenReturn(true);
+                when(jwtService.extractUserId(token)).thenReturn(10L);
+                when(jwtService.extractRole(token)).thenReturn("STUDENT");
+
+                when(userRepository.findById(10L))
+                                .thenReturn(Optional.empty());
+
+                Message<byte[]> message = createConnectMessage(token);
+
+                assertThrows(
+                                IllegalArgumentException.class,
+                                () -> interceptor.preSend(message, channel));
+        }
+
+        @Test
+        void shouldRejectConnectionWhenUserAccountIsDisabled() {
+
+                String token = "valid-test-token";
+
+                when(jwtService.extractUsername(token))
+                                .thenReturn("student@example.com");
+                when(jwtService.isTokenValid(token, "student@example.com"))
+                                .thenReturn(true);
+                when(jwtService.extractUserId(token)).thenReturn(10L);
+                when(jwtService.extractRole(token)).thenReturn("STUDENT");
+
+                AppUser user = mock(AppUser.class);
+
+                when(user.isEnabled()).thenReturn(false);
+
+                when(userRepository.findById(10L))
+                                .thenReturn(Optional.of(user));
+
+                Message<byte[]> message = createConnectMessage(token);
+
+                assertThrows(
+                                IllegalArgumentException.class,
+                                () -> interceptor.preSend(message, channel));
+        }
+
+        @Test
+        void shouldRejectConnectionWhenJwtEmailDoesNotMatchDatabaseUser() {
+
+                String token = "valid-test-token";
+
+                when(jwtService.extractUsername(token))
+                                .thenReturn("different@example.com");
+                when(jwtService.isTokenValid(token, "different@example.com"))
+                                .thenReturn(true);
+                when(jwtService.extractUserId(token)).thenReturn(10L);
+                when(jwtService.extractRole(token)).thenReturn("STUDENT");
+
+                AppUser user = mock(AppUser.class);
+
+                // Only the enabled check is needed before email mismatch rejection.
+                when(user.isEnabled()).thenReturn(true);
+                when(user.getEmail()).thenReturn("student@example.com");
+
+                when(userRepository.findById(10L))
+                                .thenReturn(Optional.of(user));
+
+                Message<byte[]> message = createConnectMessage(token);
+
+                assertThrows(
+                                IllegalArgumentException.class,
+                                () -> interceptor.preSend(message, channel));
+        }
+
+        @Test
+        void shouldRejectConnectionWhenJwtRoleDoesNotMatchDatabaseRole() {
+
+                String token = "valid-test-token";
+
+                when(jwtService.extractUsername(token))
+                                .thenReturn("student@example.com");
+                when(jwtService.isTokenValid(token, "student@example.com"))
+                                .thenReturn(true);
+                when(jwtService.extractUserId(token)).thenReturn(10L);
+                when(jwtService.extractRole(token)).thenReturn("TEACHER");
+
+                AppUser user = mock(AppUser.class);
+
+                // Email must match before the interceptor checks the role.
+                when(user.isEnabled()).thenReturn(true);
+                when(user.getEmail()).thenReturn("student@example.com");
+                when(user.getRole()).thenReturn(Role.STUDENT);
+
+                when(userRepository.findById(10L))
+                                .thenReturn(Optional.of(user));
+
+                Message<byte[]> message = createConnectMessage(token);
 
                 assertThrows(
                                 IllegalArgumentException.class,
@@ -147,15 +324,9 @@ class WebSocketAuthInterceptorTest {
                 when(authorizationService.canAccessExam(
                                 10L, "STUDENT", 5L)).thenReturn(true);
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
-
-                accessor.setUser(principal);
-                accessor.setDestination("/topic/exams/5");
-                accessor.setLeaveMutable(true);
-
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
+                Message<byte[]> message = createSubscriptionMessage(
+                                principal,
+                                "/topic/exams/5");
 
                 Message<?> result = interceptor.preSend(message, channel);
 
@@ -176,15 +347,9 @@ class WebSocketAuthInterceptorTest {
                 when(authorizationService.canAccessExam(
                                 10L, "STUDENT", 5L)).thenReturn(false);
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
-
-                accessor.setUser(principal);
-                accessor.setDestination("/topic/exams/5");
-                accessor.setLeaveMutable(true);
-
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
+                Message<byte[]> message = createSubscriptionMessage(
+                                principal,
+                                "/topic/exams/5");
 
                 assertThrows(
                                 IllegalArgumentException.class,
@@ -194,14 +359,9 @@ class WebSocketAuthInterceptorTest {
         @Test
         void shouldRejectSubscriptionWithoutAuthenticatedPrincipal() {
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
-
-                accessor.setDestination("/topic/exams/5");
-                accessor.setLeaveMutable(true);
-
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
+                Message<byte[]> message = createSubscriptionMessage(
+                                null,
+                                "/topic/exams/5");
 
                 assertThrows(
                                 IllegalArgumentException.class,
@@ -216,15 +376,9 @@ class WebSocketAuthInterceptorTest {
                                 "student@example.com",
                                 "STUDENT");
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
-
-                accessor.setUser(principal);
-                accessor.setDestination("/topic/admin");
-                accessor.setLeaveMutable(true);
-
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
+                Message<byte[]> message = createSubscriptionMessage(
+                                principal,
+                                "/topic/admin");
 
                 assertThrows(
                                 IllegalArgumentException.class,
@@ -239,19 +393,95 @@ class WebSocketAuthInterceptorTest {
                                 "student@example.com",
                                 "STUDENT");
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
-
-                accessor.setUser(principal);
-                accessor.setDestination("/user/queue/notifications");
-                accessor.setLeaveMutable(true);
-
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
+                Message<byte[]> message = createSubscriptionMessage(
+                                principal,
+                                "/user/queue/notifications");
 
                 Message<?> result = interceptor.preSend(message, channel);
 
                 assertNotNull(result);
+
+                verifyNoInteractions(authorizationService);
+        }
+
+        @Test
+        void shouldRejectStudentSubscriptionToExamSubmissions() {
+
+                WebSocketUserPrincipal principal = new WebSocketUserPrincipal(
+                                10L,
+                                "student@example.com",
+                                "STUDENT");
+
+                Message<byte[]> message = createSubscriptionMessage(
+                                principal,
+                                "/topic/exams/5/submissions");
+
+                assertThrows(
+                                IllegalArgumentException.class,
+                                () -> interceptor.preSend(message, channel));
+
+                verifyNoInteractions(authorizationService);
+        }
+
+        @Test
+        void shouldRejectStudentSubscriptionToExamProgress() {
+
+                WebSocketUserPrincipal principal = new WebSocketUserPrincipal(
+                                10L,
+                                "student@example.com",
+                                "STUDENT");
+
+                Message<byte[]> message = createSubscriptionMessage(
+                                principal,
+                                "/topic/exams/5/progress");
+
+                assertThrows(
+                                IllegalArgumentException.class,
+                                () -> interceptor.preSend(message, channel));
+
+                verifyNoInteractions(authorizationService);
+        }
+
+        @Test
+        void shouldAllowTeacherSubscriptionToExamSubmissionsWhenAuthorized() {
+
+                WebSocketUserPrincipal principal = new WebSocketUserPrincipal(
+                                5L,
+                                "teacher@example.com",
+                                "TEACHER");
+
+                when(authorizationService.canAccessExam(
+                                5L, "TEACHER", 5L)).thenReturn(true);
+
+                Message<byte[]> message = createSubscriptionMessage(
+                                principal,
+                                "/topic/exams/5/submissions");
+
+                assertNotNull(interceptor.preSend(message, channel));
+
+                verify(authorizationService).canAccessExam(
+                                5L, "TEACHER", 5L);
+        }
+
+        @Test
+        void shouldAllowAdminSubscriptionToExamProgressWhenAuthorized() {
+
+                WebSocketUserPrincipal principal = new WebSocketUserPrincipal(
+                                1L,
+                                "admin@example.com",
+                                "ADMIN");
+
+                when(authorizationService.canAccessExam(
+                                1L, "ADMIN", 5L)).thenReturn(true);
+
+                Message<byte[]> message = createSubscriptionMessage(
+                                principal,
+                                "/topic/exams/5/progress");
+
+                assertNotNull(interceptor.preSend(message, channel));
+
+                verify(authorizationService).canAccessExam(
+                                1L, "ADMIN", 5L);
         }
 
         @Test
@@ -265,19 +495,11 @@ class WebSocketAuthInterceptorTest {
                 when(authorizationService.canAccessExam(
                                 10L, "STUDENT", 5L)).thenReturn(true);
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SEND);
+                Message<byte[]> message = createSendMessage(
+                                principal,
+                                "/app/exams/5/submit");
 
-                accessor.setUser(principal);
-                accessor.setDestination("/app/exams/5/submit");
-                accessor.setLeaveMutable(true);
-
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
-
-                Message<?> result = interceptor.preSend(message, channel);
-
-                assertNotNull(result);
+                assertNotNull(interceptor.preSend(message, channel));
 
                 verify(authorizationService).canAccessExam(
                                 10L, "STUDENT", 5L);
@@ -294,32 +516,19 @@ class WebSocketAuthInterceptorTest {
                 when(authorizationService.canAccessExam(
                                 10L, "STUDENT", 5L)).thenReturn(true);
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SEND);
+                Message<byte[]> message = createSendMessage(
+                                principal,
+                                "/app/exams/5/progress");
 
-                accessor.setUser(principal);
-                accessor.setDestination("/app/exams/5/progress");
-                accessor.setLeaveMutable(true);
-
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
-
-                Message<?> result = interceptor.preSend(message, channel);
-
-                assertNotNull(result);
+                assertNotNull(interceptor.preSend(message, channel));
         }
 
         @Test
         void shouldRejectSendWithoutAuthenticatedPrincipal() {
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SEND);
-
-                accessor.setDestination("/app/exams/5/submit");
-                accessor.setLeaveMutable(true);
-
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
+                Message<byte[]> message = createSendMessage(
+                                null,
+                                "/app/exams/5/submit");
 
                 assertThrows(
                                 IllegalArgumentException.class,
@@ -334,15 +543,9 @@ class WebSocketAuthInterceptorTest {
                                 "student@example.com",
                                 "STUDENT");
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SEND);
-
-                accessor.setUser(principal);
-                accessor.setDestination("/topic/exams/5");
-                accessor.setLeaveMutable(true);
-
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
+                Message<byte[]> message = createSendMessage(
+                                principal,
+                                "/topic/exams/5");
 
                 assertThrows(
                                 IllegalArgumentException.class,
@@ -360,15 +563,9 @@ class WebSocketAuthInterceptorTest {
                 when(authorizationService.canAccessExam(
                                 10L, "STUDENT", 5L)).thenReturn(false);
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SEND);
-
-                accessor.setUser(principal);
-                accessor.setDestination("/app/exams/5/submit");
-                accessor.setLeaveMutable(true);
-
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
+                Message<byte[]> message = createSendMessage(
+                                principal,
+                                "/app/exams/5/submit");
 
                 assertThrows(
                                 IllegalArgumentException.class,
@@ -383,15 +580,9 @@ class WebSocketAuthInterceptorTest {
                                 "student@example.com",
                                 "STUDENT");
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SEND);
-
-                accessor.setUser(principal);
-                accessor.setDestination("/app/admin/delete");
-                accessor.setLeaveMutable(true);
-
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
+                Message<byte[]> message = createSendMessage(
+                                principal,
+                                "/app/admin/delete");
 
                 assertThrows(
                                 IllegalArgumentException.class,
@@ -406,15 +597,9 @@ class WebSocketAuthInterceptorTest {
                                 "student@example.com",
                                 "STUDENT");
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SEND);
-
-                accessor.setUser(principal);
-                accessor.setDestination("/app/exams/abc/submit");
-                accessor.setLeaveMutable(true);
-
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
+                Message<byte[]> message = createSendMessage(
+                                principal,
+                                "/app/exams/abc/submit");
 
                 assertThrows(
                                 IllegalArgumentException.class,
@@ -429,15 +614,9 @@ class WebSocketAuthInterceptorTest {
                                 "teacher@example.com",
                                 "TEACHER");
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SEND);
-
-                accessor.setUser(principal);
-                accessor.setDestination("/app/exams/5/submit");
-                accessor.setLeaveMutable(true);
-
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
+                Message<byte[]> message = createSendMessage(
+                                principal,
+                                "/app/exams/5/submit");
 
                 assertThrows(
                                 IllegalArgumentException.class,
@@ -454,15 +633,9 @@ class WebSocketAuthInterceptorTest {
                                 "admin@example.com",
                                 "ADMIN");
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SEND);
-
-                accessor.setUser(principal);
-                accessor.setDestination("/app/exams/5/submit");
-                accessor.setLeaveMutable(true);
-
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
+                Message<byte[]> message = createSendMessage(
+                                principal,
+                                "/app/exams/5/submit");
 
                 assertThrows(
                                 IllegalArgumentException.class,
@@ -479,15 +652,9 @@ class WebSocketAuthInterceptorTest {
                                 "teacher@example.com",
                                 "TEACHER");
 
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SEND);
-
-                accessor.setUser(principal);
-                accessor.setDestination("/app/exams/5/progress");
-                accessor.setLeaveMutable(true);
-
-                Message<byte[]> message = MessageBuilder.createMessage(
-                                new byte[0],
-                                accessor.getMessageHeaders());
+                Message<byte[]> message = createSendMessage(
+                                principal,
+                                "/app/exams/5/progress");
 
                 assertThrows(
                                 IllegalArgumentException.class,

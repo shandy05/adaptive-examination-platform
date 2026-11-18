@@ -7,6 +7,8 @@ import com.examplatform.dto.auth.LoginResponse;
 import com.examplatform.dto.auth.RegisterRequest;
 import com.examplatform.service.AuthService;
 
+import jakarta.validation.Valid;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -25,7 +27,7 @@ public class AuthController {
 
     @PostMapping("/register")
     public ResponseEntity<?> register(
-            @RequestBody RegisterRequest request) {
+            @Valid @RequestBody RegisterRequest request) {
 
         try {
             AuthResponse response = authService.register(request);
@@ -39,7 +41,7 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<LoginResponse> login(
-            @RequestBody LoginRequest request) {
+            @Valid @RequestBody LoginRequest request) {
 
         LoginResponse response = authService.login(request);
         return ResponseEntity.ok(response);

@@ -6,6 +6,7 @@ import com.examplatform.dto.exam.ExamQuestionRuleResponse;
 import com.examplatform.entity.Exam;
 import com.examplatform.entity.ExamQuestionRule;
 import com.examplatform.enums.Difficulty;
+import com.examplatform.enums.ExamStatus;
 import com.examplatform.enums.QuestionSelectionMode;
 import com.examplatform.repository.ExamQuestionRuleRepository;
 import com.examplatform.repository.ExamRepository;
@@ -51,6 +52,11 @@ public class ExamQuestionRuleService {
                 }
 
                 Exam exam = getAuthorizedExam(examId, authentication);
+
+                if (exam.getStatus() != ExamStatus.DRAFT) {
+                        throw new IllegalStateException(
+                                        "Question rules can only be configured while the examination is in DRAFT status");
+                }
 
                 Set<Difficulty> configuredDifficulties = new HashSet<>();
                 int totalPoolQuestions = 0;
@@ -141,6 +147,17 @@ public class ExamQuestionRuleService {
                         Long examId,
                         Authentication authentication) {
 
+                if (examId == null || examId <= 0) {
+                        throw new IllegalArgumentException("Invalid examination ID");
+                }
+
+                if (authentication == null
+                                || !authentication.isAuthenticated()
+                                || authentication.getName() == null) {
+                        throw new AccessDeniedException(
+                                        "Authentication is required to access this examination");
+                }
+
                 Exam exam = examRepository.findById(examId)
                                 .orElseThrow(() -> new ResponseStatusException(
                                                 HttpStatus.NOT_FOUND,
@@ -150,8 +167,10 @@ public class ExamQuestionRuleService {
                                 .stream()
                                 .anyMatch(authority -> authority.getAuthority().equals("ROLE_ADMIN"));
 
-                boolean isOwner = exam.getCreatedBy().getEmail()
-                                .equalsIgnoreCase(authentication.getName());
+                boolean isOwner = exam.getCreatedBy() != null
+                                && exam.getCreatedBy().getEmail() != null
+                                && exam.getCreatedBy().getEmail()
+                                                .equalsIgnoreCase(authentication.getName());
 
                 if (!isAdmin && !isOwner) {
                         throw new AccessDeniedException(

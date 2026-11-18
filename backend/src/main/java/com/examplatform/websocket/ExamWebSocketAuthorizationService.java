@@ -26,7 +26,9 @@ public class ExamWebSocketAuthorizationService {
             String role,
             Long examId) {
 
-        if (userId == null || role == null || examId == null) {
+        if (userId == null || userId <= 0
+                || role == null || examId == null || examId <= 0) {
+
             return false;
         }
 
@@ -40,7 +42,8 @@ public class ExamWebSocketAuthorizationService {
 
         return switch (userRole) {
 
-            case ADMIN -> true;
+            case ADMIN ->
+                examRepository.existsById(examId);
 
             case TEACHER ->
                 examRepository.existsByIdAndCreatedById(

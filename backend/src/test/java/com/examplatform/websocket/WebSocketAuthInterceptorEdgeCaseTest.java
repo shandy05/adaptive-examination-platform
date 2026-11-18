@@ -1,6 +1,8 @@
 
 package com.examplatform.websocket;
 
+import com.examplatform.entity.AppUser;
+import com.examplatform.repository.UserRepository;
 import com.examplatform.security.JwtService;
 
 import org.junit.jupiter.api.Test;
@@ -16,7 +18,7 @@ import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 
-import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
@@ -24,146 +26,162 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class WebSocketAuthInterceptorEdgeCaseTest {
 
-    @Mock
-    private JwtService jwtService;
+        @Mock
+        private JwtService jwtService;
 
-    @Mock
-    private ExamWebSocketAuthorizationService authorizationService;
+        @Mock
+        private UserRepository userRepository;
 
-    @Mock
-    private MessageChannel channel;
+        @Mock
+        private ExamWebSocketAuthorizationService authorizationService;
 
-    @InjectMocks
-    private WebSocketAuthInterceptor interceptor;
+        @Mock
+        private MessageChannel channel;
 
-    private Message<byte[]> createMessage(
-            StompHeaderAccessor accessor) {
+        @InjectMocks
+        private WebSocketAuthInterceptor interceptor;
 
-        return MessageBuilder.createMessage(
-                new byte[0],
-                accessor.getMessageHeaders());
-    }
+        private Message<byte[]> createMessage(
+                        StompHeaderAccessor accessor) {
 
-    private StompHeaderAccessor authenticatedAccessor(
-            StompCommand command,
-            String destination) {
+                accessor.setLeaveMutable(true);
 
-        StompHeaderAccessor accessor = StompHeaderAccessor.create(command);
-
-        accessor.setUser(
-                new WebSocketUserPrincipal(
-                        10L,
-                        "student@example.com",
-                        "STUDENT"));
-
-        if (destination != null) {
-            accessor.setDestination(destination);
+                return MessageBuilder.createMessage(
+                                new byte[0],
+                                accessor.getMessageHeaders());
         }
 
-        return accessor;
-    }
+        private StompHeaderAccessor authenticatedAccessor(
+                        StompCommand command,
+                        String destination) {
 
-    @Test
-    void shouldRejectSendWhenDestinationIsMissing() {
+                StompHeaderAccessor accessor = StompHeaderAccessor.create(command);
 
-        StompHeaderAccessor accessor = authenticatedAccessor(
-                StompCommand.SEND,
-                null);
+                accessor.setUser(
+                                new WebSocketUserPrincipal(
+                                                10L,
+                                                "student@example.com",
+                                                "STUDENT"));
 
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> interceptor.preSend(
-                        createMessage(accessor),
-                        channel));
+                if (destination != null) {
+                        accessor.setDestination(destination);
+                }
 
-        verifyNoInteractions(authorizationService);
-    }
+                return accessor;
+        }
 
-    @Test
-    void shouldRejectSendWhenExamIdIsZero() {
+        @Test
+        void shouldRejectSendWhenDestinationIsMissing() {
 
-        StompHeaderAccessor accessor = authenticatedAccessor(
-                StompCommand.SEND,
-                "/app/exams/0/submit");
+                StompHeaderAccessor accessor = authenticatedAccessor(
+                                StompCommand.SEND,
+                                null);
 
-        when(authorizationService.canAccessExam(
-                10L,
-                "STUDENT",
-                0L)).thenReturn(false);
+                assertThrows(
+                                IllegalArgumentException.class,
+                                () -> interceptor.preSend(
+                                                createMessage(accessor),
+                                                channel));
 
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> interceptor.preSend(
-                        createMessage(accessor),
-                        channel));
+                verifyNoInteractions(authorizationService);
+        }
 
-        verify(authorizationService).canAccessExam(
-                10L,
-                "STUDENT",
-                0L);
-    }
+        @Test
+        void shouldRejectSendWhenExamIdIsZero() {
 
-    @Test
-    void shouldRejectSendWhenExamIdIsNegative() {
+                StompHeaderAccessor accessor = authenticatedAccessor(
+                                StompCommand.SEND,
+                                "/app/exams/0/submit");
 
-        StompHeaderAccessor accessor = authenticatedAccessor(
-                StompCommand.SEND,
-                "/app/exams/-1/submit");
+                assertThrows(
+                                IllegalArgumentException.class,
+                                () -> interceptor.preSend(
+                                                createMessage(accessor),
+                                                channel));
 
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> interceptor.preSend(
-                        createMessage(accessor),
-                        channel));
+                verify(authorizationService).canAccessExam(
+                                10L,
+                                "STUDENT",
+                                0L);
+        }
 
-        verifyNoInteractions(authorizationService);
-    }
+        @Test
+        void shouldRejectSendWhenExamIdIsNegative() {
 
-    @Test
-    void shouldRejectSubscriptionWhenDestinationIsMissing() {
+                StompHeaderAccessor accessor = authenticatedAccessor(
+                                StompCommand.SEND,
+                                "/app/exams/-1/submit");
 
-        StompHeaderAccessor accessor = authenticatedAccessor(
-                StompCommand.SUBSCRIBE,
-                null);
+                assertThrows(
+                                IllegalArgumentException.class,
+                                () -> interceptor.preSend(
+                                                createMessage(accessor),
+                                                channel));
 
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> interceptor.preSend(
-                        createMessage(accessor),
-                        channel));
+                verifyNoInteractions(authorizationService);
+        }
 
-        verifyNoInteractions(authorizationService);
-    }
+        @Test
+        void shouldRejectSubscriptionWhenDestinationIsMissing() {
 
-    @Test
-    void shouldRejectConnectionWhenJwtContainsInvalidRole() {
+                StompHeaderAccessor accessor = authenticatedAccessor(
+                                StompCommand.SUBSCRIBE,
+                                null);
 
-        StompHeaderAccessor accessor = StompHeaderAccessor.create(
-                StompCommand.CONNECT);
+                assertThrows(
+                                IllegalArgumentException.class,
+                                () -> interceptor.preSend(
+                                                createMessage(accessor),
+                                                channel));
 
-        accessor.addNativeHeader(
-                "Authorization",
-                "Bearer test-token");
+                verifyNoInteractions(authorizationService);
+        }
 
-        when(jwtService.extractUsername("test-token"))
-                .thenReturn("student@example.com");
+        @Test
+        void shouldRejectConnectionWhenJwtContainsInvalidRole() {
 
-        when(jwtService.isTokenValid(
-                "test-token",
-                "student@example.com")).thenReturn(true);
+                String token = "test-token";
 
-        when(jwtService.extractUserId("test-token"))
-                .thenReturn(10L);
+                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
 
-        when(jwtService.extractRole("test-token"))
-                .thenReturn("INVALID_ROLE");
+                accessor.addNativeHeader(
+                                "Authorization",
+                                "Bearer " + token);
 
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> interceptor.preSend(
-                        createMessage(accessor),
-                        channel));
+                when(jwtService.extractUsername(token))
+                                .thenReturn("student@example.com");
 
-        verifyNoInteractions(authorizationService);
-    }
+                when(jwtService.isTokenValid(
+                                token,
+                                "student@example.com")).thenReturn(true);
+
+                when(jwtService.extractUserId(token))
+                                .thenReturn(10L);
+
+                when(jwtService.extractRole(token))
+                                .thenReturn("INVALID_ROLE");
+
+                AppUser databaseUser = mock(AppUser.class);
+
+                when(databaseUser.isEnabled()).thenReturn(true);
+
+                when(databaseUser.getEmail())
+                                .thenReturn("student@example.com");
+
+                when(databaseUser.getRole())
+                                .thenReturn(com.examplatform.enums.Role.STUDENT);
+
+                when(userRepository.findById(10L))
+                                .thenReturn(Optional.of(databaseUser));
+
+                assertThrows(
+                                IllegalArgumentException.class,
+                                () -> interceptor.preSend(
+                                                createMessage(accessor),
+                                                channel));
+
+                verify(userRepository).findById(10L);
+
+                verifyNoInteractions(authorizationService);
+        }
 }

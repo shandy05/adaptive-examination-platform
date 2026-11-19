@@ -39,3 +39,5 @@ Thumbs.db
 *.swp
 
 /backend/websocket-files.zip
+# Database backups
+/backups/

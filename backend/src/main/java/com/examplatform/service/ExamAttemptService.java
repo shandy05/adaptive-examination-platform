@@ -3,6 +3,7 @@ package com.examplatform.service;
 
 import com.examplatform.dto.attempt.AttemptQuestionResponse;
 import com.examplatform.dto.attempt.AttemptResponse;
+
 import com.examplatform.entity.AppUser;
 import com.examplatform.entity.Exam;
 import com.examplatform.entity.ExamAttempt;
@@ -10,11 +11,13 @@ import com.examplatform.entity.ExamAttemptQuestion;
 import com.examplatform.entity.ExamQuestionRule;
 import com.examplatform.entity.Question;
 import com.examplatform.entity.QuestionOption;
+
 import com.examplatform.enums.AttemptStatus;
 import com.examplatform.enums.Difficulty;
 import com.examplatform.enums.ExamStatus;
 import com.examplatform.enums.QuestionSelectionMode;
 import com.examplatform.enums.Role;
+
 import com.examplatform.repository.ExamAssignmentRepository;
 import com.examplatform.repository.ExamAttemptRepository;
 import com.examplatform.repository.ExamQuestionRuleRepository;
@@ -61,9 +64,12 @@ public class ExamAttemptService {
         }
 
         @Transactional
-        public ExamAttempt startAttempt(Long examId, String studentEmail) {
+        public ExamAttempt startAttempt(
+                        Long examId,
+                        String studentEmail) {
 
-                AppUser student = userRepository.findByEmailIgnoreCase(studentEmail)
+                AppUser student = userRepository
+                                .findByEmailIgnoreCase(studentEmail)
                                 .orElseThrow(() -> new ResponseStatusException(
                                                 HttpStatus.NOT_FOUND,
                                                 "Student account not found"));
@@ -80,7 +86,8 @@ public class ExamAttemptService {
                                         "Your account is disabled");
                 }
 
-                Exam exam = examRepository.findById(examId)
+                Exam exam = examRepository
+                                .findById(examId)
                                 .orElseThrow(() -> new ResponseStatusException(
                                                 HttpStatus.NOT_FOUND,
                                                 "Examination not found"));
@@ -96,25 +103,52 @@ public class ExamAttemptService {
                                         "You are not assigned to this examination");
                 }
 
-                List<ExamAttempt> existingAttempts = attemptRepository.findByExamIdAndStudentId(
-                                examId,
-                                student.getId());
+                LocalDateTime now = LocalDateTime.now();
 
-                for (ExamAttempt existing : existingAttempts) {
+                List<ExamAttempt> existingAttempts = attemptRepository
+                                .findByExamIdAndStudentId(
+                                                examId,
+                                                student.getId());
+
+                if (existingAttempts.size() > 1) {
+                        throw new ResponseStatusException(
+                                        HttpStatus.CONFLICT,
+                                        "Multiple attempts already exist for this examination. Contact support");
+                }
+
+                if (!existingAttempts.isEmpty()) {
+
+                        ExamAttempt existing = existingAttempts.get(0);
+
+                        if (existing.getStatus() == AttemptStatus.SUBMITTED) {
+                                throw new ResponseStatusException(
+                                                HttpStatus.CONFLICT,
+                                                "You have already submitted this examination");
+                        }
+
+                        if (existing.getStatus() == AttemptStatus.EXPIRED) {
+                                throw new ResponseStatusException(
+                                                HttpStatus.CONFLICT,
+                                                "Your previous examination attempt has expired. Another attempt is not allowed");
+                        }
 
                         if (existing.getStatus() == AttemptStatus.IN_PROGRESS) {
 
-                                if (LocalDateTime.now().isBefore(existing.getDeadlineAt())) {
+                                LocalDateTime deadline = existing.getDeadlineAt();
+
+                                if (deadline != null && now.isBefore(deadline)) {
                                         return existing;
                                 }
 
-                                existing.setStatus(AttemptStatus.EXPIRED);
-                                existing.setSubmittedAt(LocalDateTime.now());
-                                attemptRepository.save(existing);
+                                throw new ResponseStatusException(
+                                                HttpStatus.CONFLICT,
+                                                "Your examination attempt has reached its deadline. Another attempt is not allowed");
                         }
-                }
 
-                LocalDateTime now = LocalDateTime.now();
+                        throw new ResponseStatusException(
+                                        HttpStatus.CONFLICT,
+                                        "An examination attempt already exists");
+                }
 
                 if (exam.getStatus() != ExamStatus.LIVE) {
                         throw new ResponseStatusException(
@@ -141,9 +175,14 @@ public class ExamAttemptService {
                 List<Question> selectedQuestions;
 
                 if (exam.getSelectionMode() == QuestionSelectionMode.ADAPTIVE) {
-                        selectedQuestions = allocateInitialAdaptiveQuestion(exam, rules);
+
+                        selectedQuestions = allocateInitialAdaptiveQuestion(
+                                        exam,
+                                        rules);
                 } else {
-                        selectedQuestions = allocateFixedQuestions(exam, rules);
+                        selectedQuestions = allocateFixedQuestions(
+                                        exam,
+                                        rules);
                 }
 
                 ExamAttempt attempt = new ExamAttempt();
@@ -192,6 +231,7 @@ public class ExamAttemptService {
                                         rule.getDifficulty());
 
                         if (availableQuestions.size() < rule.getQuestionCount()) {
+
                                 throw new ResponseStatusException(
                                                 HttpStatus.BAD_REQUEST,
                                                 "Insufficient active questions for "
@@ -205,6 +245,7 @@ public class ExamAttemptService {
                         for (Question question : availableQuestions) {
 
                                 if (selectedIds.add(question.getId())) {
+
                                         selectedQuestions.add(question);
                                         added++;
 
@@ -226,6 +267,7 @@ public class ExamAttemptService {
                                 .sum();
 
                 if (Math.abs(allocatedMarks - exam.getTotalMarks()) > 0.0001) {
+
                         throw new ResponseStatusException(
                                         HttpStatus.BAD_REQUEST,
                                         "Allocated question marks total "
@@ -243,7 +285,9 @@ public class ExamAttemptService {
 
                 Integer targetQuestionCount = exam.getAdaptiveQuestionCount();
 
-                if (targetQuestionCount == null || targetQuestionCount <= 0) {
+                if (targetQuestionCount == null
+                                || targetQuestionCount <= 0) {
+
                         throw new ResponseStatusException(
                                         HttpStatus.BAD_REQUEST,
                                         "Invalid adaptive question count");
@@ -268,6 +312,7 @@ public class ExamAttemptService {
                                         rule.getDifficulty());
 
                         if (availableQuestions.size() < rule.getQuestionCount()) {
+
                                 throw new ResponseStatusException(
                                                 HttpStatus.BAD_REQUEST,
                                                 "Insufficient active questions for "
@@ -286,7 +331,8 @@ public class ExamAttemptService {
                 }
 
                 if (!mediumQuestions.isEmpty()) {
-                        return new ArrayList<>(List.of(mediumQuestions.get(0)));
+                        return new ArrayList<>(
+                                        List.of(mediumQuestions.get(0)));
                 }
 
                 for (Difficulty difficulty : List.of(
@@ -324,7 +370,8 @@ public class ExamAttemptService {
                                                 .filter(Question::isActive)
                                                 .filter(question -> question.getSubject() != null)
                                                 .filter(question -> question.getSubject()
-                                                                .equalsIgnoreCase(exam.getSubject()))
+                                                                .equalsIgnoreCase(
+                                                                                exam.getSubject()))
                                                 .filter(question -> question.getDifficulty() == difficulty)
                                                 .toList());
         }
@@ -334,7 +381,8 @@ public class ExamAttemptService {
                         Long attemptId,
                         String studentEmail) {
 
-                AppUser student = userRepository.findByEmailIgnoreCase(studentEmail)
+                AppUser student = userRepository
+                                .findByEmailIgnoreCase(studentEmail)
                                 .orElseThrow(() -> new ResponseStatusException(
                                                 HttpStatus.NOT_FOUND,
                                                 "Student account not found"));
@@ -345,9 +393,10 @@ public class ExamAttemptService {
                                         "Only students can access examination attempts");
                 }
 
-                return attemptRepository.findByIdAndStudentId(
-                                attemptId,
-                                student.getId())
+                return attemptRepository
+                                .findByIdAndStudentId(
+                                                attemptId,
+                                                student.getId())
                                 .orElseThrow(() -> new ResponseStatusException(
                                                 HttpStatus.NOT_FOUND,
                                                 "Examination attempt not found"));
@@ -373,7 +422,8 @@ public class ExamAttemptService {
                 return mapToResponse(attempt);
         }
 
-        private AttemptResponse mapToResponse(ExamAttempt attempt) {
+        private AttemptResponse mapToResponse(
+                        ExamAttempt attempt) {
 
                 List<AttemptQuestionResponse> questions = attempt.getAllocatedQuestions()
                                 .stream()
@@ -387,7 +437,9 @@ public class ExamAttemptService {
                                 attempt.getStartedAt(),
                                 attempt.getDeadlineAt(),
                                 attempt.getStatus(),
-                                questions);
+                                questions,
+                                attempt.getExam().getSelectionMode(),
+                                attempt.getExam().getAdaptiveQuestionCount());
         }
 
         private AttemptQuestionResponse mapQuestionToResponse(
@@ -400,6 +452,12 @@ public class ExamAttemptService {
                                 .map(this::mapOptionToResponse)
                                 .toList();
 
+                // NEW: Return the student's previously saved answer.
+                // Do not expose whether the selected option is correct.
+                Long selectedOptionId = allocatedQuestion.getSelectedOption() == null
+                                ? null
+                                : allocatedQuestion.getSelectedOption().getId();
+
                 return new AttemptQuestionResponse(
                                 question.getId(),
                                 allocatedQuestion.getQuestionOrder(),
@@ -409,7 +467,8 @@ public class ExamAttemptService {
                                 question.getDifficulty(),
                                 question.getType(),
                                 question.getMarks(),
-                                options);
+                                options,
+                                selectedOptionId);
         }
 
         private AttemptQuestionResponse.OptionResponse mapOptionToResponse(

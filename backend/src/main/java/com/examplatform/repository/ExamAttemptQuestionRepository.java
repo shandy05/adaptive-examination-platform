@@ -10,12 +10,14 @@ import java.util.List;
 
 @Repository
 public interface ExamAttemptQuestionRepository
-        extends JpaRepository<ExamAttemptQuestion, Long> {
+                extends JpaRepository<ExamAttemptQuestion, Long> {
 
-    List<ExamAttemptQuestion> findByAttemptIdOrderByQuestionOrderAsc(
-            Long attemptId);
+        List<ExamAttemptQuestion> findByAttemptIdOrderByQuestionOrderAsc(
+                        Long attemptId);
 
-    boolean existsByAttemptIdAndQuestionId(
-            Long attemptId,
-            Long questionId);
+        boolean existsByAttemptIdAndQuestionId(
+                        Long attemptId,
+                        Long questionId);
+
+        boolean existsByQuestion_Id(Long questionId);
 }

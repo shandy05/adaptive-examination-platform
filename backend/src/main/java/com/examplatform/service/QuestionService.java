@@ -4,21 +4,32 @@ package com.examplatform.service;
 import com.examplatform.dto.question.QuestionRequest;
 import com.examplatform.dto.question.QuestionResponse;
 import com.examplatform.dto.question.StudentQuestionResponse;
+
 import com.examplatform.entity.AppUser;
 import com.examplatform.entity.Question;
 import com.examplatform.entity.QuestionOption;
+
+import com.examplatform.enums.Difficulty;
+import com.examplatform.enums.QuestionType;
 import com.examplatform.enums.Role;
+
+import com.examplatform.repository.ExamAttemptQuestionRepository;
 import com.examplatform.repository.QuestionRepository;
 import com.examplatform.repository.UserRepository;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
+
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.util.Comparator;
 import java.util.List;
 
 @Service
@@ -26,13 +37,16 @@ public class QuestionService {
 
         private final QuestionRepository questionRepository;
         private final UserRepository userRepository;
+        private final ExamAttemptQuestionRepository attemptQuestionRepository;
 
         public QuestionService(
                         QuestionRepository questionRepository,
-                        UserRepository userRepository) {
+                        UserRepository userRepository,
+                        ExamAttemptQuestionRepository attemptQuestionRepository) {
 
                 this.questionRepository = questionRepository;
                 this.userRepository = userRepository;
+                this.attemptQuestionRepository = attemptQuestionRepository;
         }
 
         @Transactional
@@ -79,16 +93,52 @@ public class QuestionService {
 
                 verifyOwnership(question, authentication);
 
-                question.setQuestionText(request.questionText().trim());
-                question.setSubject(request.subject().trim());
-                question.setTopic(request.topic().trim());
-                question.setDifficulty(request.difficulty());
-                question.setType(request.type());
-                question.setMarks(request.marks());
+                List<QuestionOption> existingOptions = getOrderedOptions(question);
 
-                question.getOptions().clear();
+                boolean hasAttempts = attemptQuestionRepository.existsByQuestion_Id(id);
 
-                addOptions(question, request.options());
+                if (hasAttempts) {
+
+                        if (!isAssessmentContentUnchanged(
+                                        question,
+                                        existingOptions,
+                                        request)) {
+
+                                throw new ResponseStatusException(
+                                                HttpStatus.CONFLICT,
+                                                "This question has existing examination attempts. "
+                                                                + "Only its topic can be edited.");
+                        }
+
+                        // Preserve historical examination content and answers.
+                        question.setTopic(request.topic().trim());
+
+                } else {
+
+                        // This question has not appeared in an exam attempt.
+                        // Update the existing entities without deleting option IDs.
+                        question.setQuestionText(
+                                        request.questionText().trim());
+
+                        question.setSubject(
+                                        request.subject().trim());
+
+                        question.setTopic(
+                                        request.topic().trim());
+
+                        question.setDifficulty(
+                                        request.difficulty());
+
+                        question.setType(
+                                        request.type());
+
+                        question.setMarks(
+                                        request.marks());
+
+                        updateExistingOptions(
+                                        existingOptions,
+                                        request.options());
+                }
 
                 Question updatedQuestion = questionRepository.save(question);
 
@@ -134,27 +184,32 @@ public class QuestionService {
         public Page<QuestionResponse> searchQuestions(
                         String subject,
                         String topic,
-                        com.examplatform.enums.Difficulty difficulty,
+                        Difficulty difficulty,
                         Boolean active,
                         Pageable pageable) {
 
                 Specification<Question> specification = (root, query, criteriaBuilder) -> criteriaBuilder.conjunction();
 
                 if (subject != null && !subject.isBlank()) {
+
                         specification = specification.and(
                                         (root, query, criteriaBuilder) -> criteriaBuilder.like(
-                                                        criteriaBuilder.lower(root.get("subject")),
+                                                        criteriaBuilder.lower(
+                                                                        root.get("subject")),
                                                         "%" + subject.trim().toLowerCase() + "%"));
                 }
 
                 if (topic != null && !topic.isBlank()) {
+
                         specification = specification.and(
                                         (root, query, criteriaBuilder) -> criteriaBuilder.like(
-                                                        criteriaBuilder.lower(root.get("topic")),
+                                                        criteriaBuilder.lower(
+                                                                        root.get("topic")),
                                                         "%" + topic.trim().toLowerCase() + "%"));
                 }
 
                 if (difficulty != null) {
+
                         specification = specification.and(
                                         (root, query, criteriaBuilder) -> criteriaBuilder.equal(
                                                         root.get("difficulty"),
@@ -162,13 +217,15 @@ public class QuestionService {
                 }
 
                 if (active != null) {
+
                         specification = specification.and(
                                         (root, query, criteriaBuilder) -> criteriaBuilder.equal(
                                                         root.get("active"),
                                                         active));
                 }
 
-                return questionRepository.findAll(specification, pageable)
+                return questionRepository
+                                .findAll(specification, pageable)
                                 .map(this::mapToQuestionResponse);
         }
 
@@ -181,57 +238,160 @@ public class QuestionService {
                                 .toList();
         }
 
+        private boolean isAssessmentContentUnchanged(
+                        Question question,
+                        List<QuestionOption> existingOptions,
+                        QuestionRequest request) {
+
+                if (!question.getQuestionText().equals(
+                                request.questionText().trim())) {
+                        return false;
+                }
+
+                if (!question.getSubject().equals(
+                                request.subject().trim())) {
+                        return false;
+                }
+
+                if (question.getDifficulty() != request.difficulty()) {
+                        return false;
+                }
+
+                if (question.getType() != request.type()) {
+                        return false;
+                }
+
+                if (Double.compare(
+                                question.getMarks(),
+                                request.marks()) != 0) {
+                        return false;
+                }
+
+                if (existingOptions.size() != request.options().size()) {
+                        return false;
+                }
+
+                for (int index = 0; index < existingOptions.size(); index++) {
+
+                        QuestionOption existingOption = existingOptions.get(index);
+
+                        QuestionRequest.OptionRequest requestedOption = request.options().get(index);
+
+                        if (!existingOption.getOptionText().equals(
+                                        requestedOption.optionText().trim())) {
+                                return false;
+                        }
+
+                        if (existingOption.isCorrect() != requestedOption.correct()) {
+                                return false;
+                        }
+                }
+
+                return true;
+        }
+
+        private void updateExistingOptions(
+                        List<QuestionOption> existingOptions,
+                        List<QuestionRequest.OptionRequest> requestedOptions) {
+
+                if (existingOptions.size() != requestedOptions.size()) {
+
+                        throw new ResponseStatusException(
+                                        HttpStatus.CONFLICT,
+                                        "Question option count does not match. "
+                                                        + "Existing options cannot be replaced safely.");
+                }
+
+                for (int index = 0; index < existingOptions.size(); index++) {
+
+                        QuestionOption option = existingOptions.get(index);
+
+                        QuestionRequest.OptionRequest requestedOption = requestedOptions.get(index);
+
+                        option.setOptionText(
+                                        requestedOption.optionText().trim());
+
+                        option.setCorrect(
+                                        requestedOption.correct());
+                }
+        }
+
+        private List<QuestionOption> getOrderedOptions(
+                        Question question) {
+
+                return question.getOptions()
+                                .stream()
+                                .sorted(
+                                                Comparator.comparing(
+                                                                QuestionOption::getId,
+                                                                Comparator.nullsLast(
+                                                                                Long::compareTo)))
+                                .toList();
+        }
+
         private void validateQuestion(QuestionRequest request) {
 
                 if (request == null) {
+
                         throw new IllegalArgumentException(
                                         "Question details are required");
                 }
 
                 if (request.questionText() == null
                                 || request.questionText().isBlank()) {
+
                         throw new IllegalArgumentException(
                                         "Question text is required");
                 }
 
                 if (request.questionText().trim().length() > 5000) {
+
                         throw new IllegalArgumentException(
                                         "Question text cannot exceed 5000 characters");
                 }
 
-                if (request.subject() == null || request.subject().isBlank()) {
+                if (request.subject() == null
+                                || request.subject().isBlank()) {
+
                         throw new IllegalArgumentException(
                                         "Subject is required");
                 }
 
-                if (request.topic() == null || request.topic().isBlank()) {
+                if (request.topic() == null
+                                || request.topic().isBlank()) {
+
                         throw new IllegalArgumentException(
                                         "Topic is required");
                 }
 
                 if (request.difficulty() == null) {
+
                         throw new IllegalArgumentException(
                                         "Question difficulty is required");
                 }
 
                 if (request.type() == null) {
+
                         throw new IllegalArgumentException(
                                         "Question type is required");
                 }
 
                 if (!Double.isFinite(request.marks())
                                 || request.marks() <= 0) {
+
                         throw new IllegalArgumentException(
                                         "Question marks must be a valid positive number");
                 }
 
-                if (request.type() != com.examplatform.enums.QuestionType.MCQ) {
+                if (request.type() != QuestionType.MCQ) {
+
                         throw new IllegalArgumentException(
                                         "Only MCQ questions are currently supported");
                 }
 
                 if (request.options() == null
                                 || request.options().size() != 4) {
+
                         throw new IllegalArgumentException(
                                         "MCQ questions must have exactly four options");
                 }
@@ -242,6 +402,7 @@ public class QuestionService {
                                 .count();
 
                 if (correctAnswers != 1) {
+
                         throw new IllegalArgumentException(
                                         "MCQ questions must have exactly one correct answer");
                 }
@@ -251,11 +412,13 @@ public class QuestionService {
                         if (option == null
                                         || option.optionText() == null
                                         || option.optionText().isBlank()) {
+
                                 throw new IllegalArgumentException(
                                                 "Option text cannot be blank");
                         }
 
                         if (option.optionText().trim().length() > 1000) {
+
                                 throw new IllegalArgumentException(
                                                 "Option text cannot exceed 1000 characters");
                         }
@@ -270,8 +433,11 @@ public class QuestionService {
 
                         QuestionOption option = new QuestionOption();
 
-                        option.setOptionText(optionRequest.optionText().trim());
-                        option.setCorrect(optionRequest.correct());
+                        option.setOptionText(
+                                        optionRequest.optionText().trim());
+
+                        option.setCorrect(
+                                        optionRequest.correct());
 
                         question.addOption(option);
                 }
@@ -283,21 +449,24 @@ public class QuestionService {
 
                 boolean isAdmin = authentication.getAuthorities()
                                 .stream()
-                                .anyMatch(authority -> authority.getAuthority().equals("ROLE_ADMIN"));
+                                .anyMatch(authority -> authority.getAuthority()
+                                                .equals("ROLE_ADMIN"));
 
                 boolean isOwner = question.getCreatedBy()
                                 .getEmail()
                                 .equalsIgnoreCase(authentication.getName());
 
                 if (!isAdmin && !isOwner) {
+
                         throw new AccessDeniedException(
                                         "You are not allowed to modify this question");
                 }
         }
 
-        private QuestionResponse mapToQuestionResponse(Question question) {
+        private QuestionResponse mapToQuestionResponse(
+                        Question question) {
 
-                List<QuestionResponse.OptionResponse> options = question.getOptions()
+                List<QuestionResponse.OptionResponse> options = getOrderedOptions(question)
                                 .stream()
                                 .map(option -> new QuestionResponse.OptionResponse(
                                                 option.getId(),
@@ -322,7 +491,7 @@ public class QuestionService {
         private StudentQuestionResponse mapToStudentQuestionResponse(
                         Question question) {
 
-                List<StudentQuestionResponse.StudentOptionResponse> options = question.getOptions()
+                List<StudentQuestionResponse.StudentOptionResponse> options = getOrderedOptions(question)
                                 .stream()
                                 .map(option -> new StudentQuestionResponse.StudentOptionResponse(
                                                 option.getId(),

@@ -62,7 +62,8 @@ public class SecurityConfig {
 
                                 .exceptionHandling(exception -> exception
                                                 .authenticationEntryPoint(
-                                                                new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
+                                                                new HttpStatusEntryPoint(
+                                                                                HttpStatus.UNAUTHORIZED)))
 
                                 .headers(headers -> headers
                                                 .frameOptions(frame -> frame.deny())
@@ -71,10 +72,33 @@ public class SecurityConfig {
                                                                                 ReferrerPolicyHeaderWriter.ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN)))
 
                                 .authorizeHttpRequests(auth -> auth
-                                                .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                                                .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                                                .requestMatchers("/api/auth/**").permitAll()
-                                                .requestMatchers("/actuator/health").permitAll()
+
+                                                .dispatcherTypeMatchers(
+                                                                DispatcherType.ERROR)
+                                                .permitAll()
+
+                                                .requestMatchers(
+                                                                HttpMethod.OPTIONS,
+                                                                "/**")
+                                                .permitAll()
+
+                                                .requestMatchers(
+                                                                "/api/auth/**")
+                                                .permitAll()
+
+                                                .requestMatchers(
+                                                                "/actuator/health")
+                                                .permitAll()
+
+                                                // WebSocket HTTP handshake.
+                                                // JWT authentication is enforced
+                                                // by WebSocketAuthInterceptor
+                                                // during the STOMP CONNECT frame.
+                                                .requestMatchers(
+                                                                "/ws",
+                                                                "/ws/**")
+                                                .permitAll()
+
                                                 .anyRequest().authenticated())
 
                                 .addFilterBefore(
@@ -89,7 +113,8 @@ public class SecurityConfig {
 
                 CorsConfiguration configuration = new CorsConfiguration();
 
-                configuration.setAllowedOrigins(List.of(allowedOrigin));
+                configuration.setAllowedOrigins(
+                                List.of(allowedOrigin));
 
                 configuration.setAllowedMethods(List.of(
                                 "GET",
@@ -112,7 +137,9 @@ public class SecurityConfig {
 
                 UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
 
-                source.registerCorsConfiguration("/**", configuration);
+                source.registerCorsConfiguration(
+                                "/**",
+                                configuration);
 
                 return source;
         }

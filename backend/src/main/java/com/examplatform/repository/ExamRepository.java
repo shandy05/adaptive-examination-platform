@@ -1,4 +1,3 @@
-
 package com.examplatform.repository;
 
 import com.examplatform.entity.Exam;
@@ -16,6 +15,8 @@ public interface ExamRepository extends JpaRepository<Exam, Long> {
         List<Exam> findByCreatedById(Long createdById);
 
         List<Exam> findByStatus(ExamStatus status);
+
+        long countByStatus(ExamStatus status);
 
         List<Exam> findByCreatedByIdAndStatus(
                         Long createdById,

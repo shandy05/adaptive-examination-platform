@@ -4,6 +4,7 @@ package com.examplatform.service;
 import com.examplatform.dto.attempt.AttemptResultResponse;
 import com.examplatform.dto.attempt.SubmitAnswerRequest;
 import com.examplatform.dto.attempt.SubmitAnswerResponse;
+import com.examplatform.dto.notification.ExamProgressNotification;
 import com.examplatform.dto.notification.ExamSubmissionNotification;
 import com.examplatform.entity.AppUser;
 import com.examplatform.entity.ExamAttempt;
@@ -11,6 +12,7 @@ import com.examplatform.entity.ExamAttemptQuestion;
 import com.examplatform.entity.QuestionOption;
 import com.examplatform.enums.AttemptStatus;
 import com.examplatform.enums.QuestionSelectionMode;
+import com.examplatform.event.ExamProgressEvent;
 import com.examplatform.event.ExamSubmissionEvent;
 import com.examplatform.repository.ExamAttemptRepository;
 import com.examplatform.repository.UserRepository;
@@ -66,7 +68,9 @@ public class ExamAnswerService {
                                         "This examination attempt is no longer active");
                 }
 
-                if (!LocalDateTime.now().isBefore(attempt.getDeadlineAt())) {
+                LocalDateTime now = LocalDateTime.now();
+
+                if (!now.isBefore(attempt.getDeadlineAt())) {
                         throw new ResponseStatusException(
                                         HttpStatus.BAD_REQUEST,
                                         "The examination deadline has passed");
@@ -74,7 +78,8 @@ public class ExamAnswerService {
 
                 ExamAttemptQuestion allocatedQuestion = attempt.getAllocatedQuestions()
                                 .stream()
-                                .filter(item -> item.getQuestion().getId()
+                                .filter(item -> item.getQuestion()
+                                                .getId()
                                                 .equals(request.questionId()))
                                 .findFirst()
                                 .orElseThrow(() -> new ResponseStatusException(
@@ -91,13 +96,68 @@ public class ExamAnswerService {
                                                 HttpStatus.BAD_REQUEST,
                                                 "Selected option does not belong to this question"));
 
+                // Preserve existing answer-saving behavior.
                 allocatedQuestion.setSelectedOption(selectedOption);
+
+                // Calculate progress after saving the selected answer.
+                publishProgressNotification(attempt, now);
 
                 return new SubmitAnswerResponse(
                                 attempt.getId(),
                                 request.questionId(),
                                 selectedOption.getId(),
                                 "Answer saved successfully");
+        }
+
+        private void publishProgressNotification(
+                        ExamAttempt attempt,
+                        LocalDateTime timestamp) {
+
+                int answeredQuestions = Math.toIntExact(
+                                attempt.getAllocatedQuestions()
+                                                .stream()
+                                                .filter(question -> question.getSelectedOption() != null)
+                                                .count());
+
+                int totalQuestions;
+
+                if (attempt.getExam().getSelectionMode() == QuestionSelectionMode.ADAPTIVE) {
+
+                        Integer adaptiveQuestionCount = attempt.getExam().getAdaptiveQuestionCount();
+
+                        totalQuestions = adaptiveQuestionCount != null
+                                        && adaptiveQuestionCount > 0
+                                                        ? adaptiveQuestionCount
+                                                        : attempt.getAllocatedQuestions().size();
+
+                } else {
+
+                        totalQuestions = attempt.getAllocatedQuestions().size();
+                }
+
+                double completionPercentage = totalQuestions > 0
+                                ? Math.min(
+                                                100.0,
+                                                (answeredQuestions * 100.0)
+                                                                / totalQuestions)
+                                : 0.0;
+
+                ExamProgressNotification notification = new ExamProgressNotification(
+                                attempt.getExam().getId(),
+                                attempt.getExam().getTitle(),
+                                attempt.getId(),
+                                attempt.getStudent().getId(),
+                                attempt.getStudent().getFullName(),
+                                answeredQuestions,
+                                totalQuestions,
+                                completionPercentage,
+                                timestamp,
+                                "ANSWER_SAVED",
+                                "A student saved an answer.");
+
+                // The listener broadcasts only after transaction commit.
+                eventPublisher.publishEvent(
+                                new ExamProgressEvent(notification));
         }
 
         @Transactional
@@ -129,11 +189,15 @@ public class ExamAnswerService {
 
                 boolean deadlinePassed = !now.isBefore(attempt.getDeadlineAt());
 
-                return evaluateAttempt(attempt, now, deadlinePassed);
+                return evaluateAttempt(
+                                attempt,
+                                now,
+                                deadlinePassed);
         }
 
         @Transactional
-        public AttemptResultResponse expireAttempt(ExamAttempt attempt) {
+        public AttemptResultResponse expireAttempt(
+                        ExamAttempt attempt) {
 
                 ExamAttempt lockedAttempt = attemptRepository
                                 .findByIdAndStudentIdForUpdate(
@@ -155,7 +219,10 @@ public class ExamAnswerService {
                         return null;
                 }
 
-                return evaluateAttempt(lockedAttempt, now, true);
+                return evaluateAttempt(
+                                lockedAttempt,
+                                now,
+                                true);
         }
 
         private AttemptResultResponse evaluateAttempt(
@@ -181,7 +248,8 @@ public class ExamAnswerService {
                                         deliveredMarks += questionMarks;
                                 }
 
-                                if (selectedOption != null && selectedOption.isCorrect()) {
+                                if (selectedOption != null
+                                                && selectedOption.isCorrect()) {
                                         score += questionMarks;
                                 }
                         }
@@ -206,6 +274,7 @@ public class ExamAnswerService {
                 attemptRepository.save(attempt);
 
                 if (!expired) {
+
                         ExamSubmissionNotification notification = new ExamSubmissionNotification(
                                         attempt.getExam().getId(),
                                         attempt.getExam().getTitle(),

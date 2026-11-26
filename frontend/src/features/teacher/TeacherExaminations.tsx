@@ -1,10 +1,12 @@
 
 import { useEffect, useMemo, useState } from 'react'
+import axios from 'axios'
 import {
     Bell,
     BookOpen,
     CalendarDays,
     Clock,
+    LoaderCircle,
     Menu,
     Plus,
     Pencil,
@@ -15,6 +17,7 @@ import {
 import { useAuth } from '../auth/AuthContext'
 import TeacherSidebar from './components/TeacherSidebar'
 import CreateExamModal from './components/CreateExamModal'
+import QuestionAllocationModal from './components/QuestionAllocationModal'
 import teacherService from '../../services/teacherService'
 import type { ExamResponse, ExamStatus } from '../../types/exam'
 
@@ -28,6 +31,11 @@ function TeacherExaminations() {
     const [createModalOpen, setCreateModalOpen] = useState(false)
     const [examToEdit, setExamToEdit] =
         useState<ExamResponse | null>(null)
+    const [examToAllocate, setExamToAllocate] =
+        useState<ExamResponse | null>(null)
+    const [schedulingExamId, setSchedulingExamId] =
+        useState<number | null>(null)
+    const [actionError, setActionError] = useState('')
     const [successMessage, setSuccessMessage] = useState('')
     const [searchTerm, setSearchTerm] = useState('')
     const [statusFilter, setStatusFilter] = useState('ALL')
@@ -136,8 +144,68 @@ function TeacherExaminations() {
         )
     }
 
+    const handleAllocationSaved = () => {
+        if (!examToAllocate) return
+
+        setSuccessMessage(
+            `Question allocation for "${examToAllocate.title}" was saved successfully. You can now schedule the examination.`,
+        )
+        setActionError('')
+        setExamToAllocate(null)
+    }
+
+    const handleScheduleExam = async (exam: ExamResponse) => {
+        if (schedulingExamId !== null) return
+
+        const confirmed = window.confirm(
+            `Schedule "${exam.title}"? Make sure its start time is in the future and its question allocation is saved.`,
+        )
+
+        if (!confirmed) return
+
+        setSchedulingExamId(exam.id)
+        setActionError('')
+        setSuccessMessage('')
+
+        try {
+            const scheduledExam =
+                await teacherService.scheduleExam(exam.id)
+
+            setExams((previous) =>
+                previous.map((existing) =>
+                    existing.id === scheduledExam.id
+                        ? scheduledExam
+                        : existing,
+                ),
+            )
+
+            setSuccessMessage(
+                `"${scheduledExam.title}" was scheduled successfully.`,
+            )
+        } catch (err) {
+            if (axios.isAxiosError(err)) {
+                const response = err.response?.data as
+                    | { message?: string; error?: string }
+                    | undefined
+
+                setActionError(
+                    response?.message ||
+                    response?.error ||
+                    `Unable to schedule "${exam.title}". Check its question allocation and future start/end times.`,
+                )
+            } else {
+                setActionError(
+                    `Unable to schedule "${exam.title}". Please try again.`,
+                )
+            }
+        } finally {
+            setSchedulingExamId(null)
+        }
+    }
+
     const filteredExams = useMemo(() => {
-        const normalizedSearch = searchTerm.trim().toLowerCase()
+        const normalizedSearch =
+            searchTerm.trim().toLowerCase()
 
         return exams.filter((exam) => {
             const matchesSearch =
@@ -145,7 +213,8 @@ function TeacherExaminations() {
                 exam.subject.toLowerCase().includes(normalizedSearch)
 
             const matchesStatus =
-                statusFilter === 'ALL' || exam.status === statusFilter
+                statusFilter === 'ALL' ||
+                exam.status === statusFilter
 
             return matchesSearch && matchesStatus
         })
@@ -192,7 +261,9 @@ function TeacherExaminations() {
 
                     <div className="relative z-10 h-full w-72 max-w-[85vw] bg-white shadow-xl">
                         <TeacherSidebar
-                            onClose={() => setMobileMenuOpen(false)}
+                            onClose={() =>
+                                setMobileMenuOpen(false)
+                            }
                         />
                     </div>
                 </div>
@@ -203,7 +274,9 @@ function TeacherExaminations() {
                     <div className="flex items-center gap-3">
                         <button
                             type="button"
-                            onClick={() => setMobileMenuOpen(true)}
+                            onClick={() =>
+                                setMobileMenuOpen(true)
+                            }
                             className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 lg:hidden"
                             aria-label="Open navigation"
                             aria-expanded={mobileMenuOpen}
@@ -257,14 +330,17 @@ function TeacherExaminations() {
                             </h1>
 
                             <p className="mt-2 text-sm text-slate-500">
-                                View and manage all examinations you have created.
+                                View and manage all examinations
+                                you have created.
                             </p>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-3">
                             <button
                                 type="button"
-                                onClick={() => void fetchExams()}
+                                onClick={() =>
+                                    void fetchExams()
+                                }
                                 disabled={loading}
                                 className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                             >
@@ -276,6 +352,7 @@ function TeacherExaminations() {
                                 type="button"
                                 onClick={() => {
                                     setSuccessMessage('')
+                                    setActionError('')
                                     setCreateModalOpen(true)
                                 }}
                                 className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
@@ -297,8 +374,31 @@ function TeacherExaminations() {
 
                             <button
                                 type="button"
-                                onClick={() => setSuccessMessage('')}
+                                onClick={() =>
+                                    setSuccessMessage('')
+                                }
                                 className="text-sm font-semibold text-emerald-700 hover:underline"
+                            >
+                                Dismiss
+                            </button>
+                        </div>
+                    )}
+
+                    {actionError && (
+                        <div
+                            role="alert"
+                            className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4"
+                        >
+                            <p className="text-sm text-red-700">
+                                {actionError}
+                            </p>
+
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    setActionError('')
+                                }
+                                className="text-sm font-semibold text-red-700 hover:underline"
                             >
                                 Dismiss
                             </button>
@@ -337,7 +437,8 @@ function TeacherExaminations() {
                                 {loading
                                     ? '—'
                                     : exams.filter(
-                                        (exam) => exam.status === 'SCHEDULED',
+                                        (exam) =>
+                                            exam.status === 'SCHEDULED',
                                     ).length}
                             </p>
                         </article>
@@ -380,14 +481,26 @@ function TeacherExaminations() {
                                     onChange={(event) =>
                                         setStatusFilter(event.target.value)
                                     }
-                                    className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-700 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                                    className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-700 outline-none focus:border-blue-500"
                                 >
-                                    <option value="ALL">All statuses</option>
-                                    <option value="DRAFT">Draft</option>
-                                    <option value="SCHEDULED">Scheduled</option>
-                                    <option value="LIVE">Live</option>
-                                    <option value="COMPLETED">Completed</option>
-                                    <option value="CANCELLED">Cancelled</option>
+                                    <option value="ALL">
+                                        All statuses
+                                    </option>
+                                    <option value="DRAFT">
+                                        Draft
+                                    </option>
+                                    <option value="SCHEDULED">
+                                        Scheduled
+                                    </option>
+                                    <option value="LIVE">
+                                        Live
+                                    </option>
+                                    <option value="COMPLETED">
+                                        Completed
+                                    </option>
+                                    <option value="CANCELLED">
+                                        Cancelled
+                                    </option>
                                 </select>
                             </div>
                         </div>
@@ -400,7 +513,9 @@ function TeacherExaminations() {
 
                                 <button
                                     type="button"
-                                    onClick={() => void fetchExams()}
+                                    onClick={() =>
+                                        void fetchExams()
+                                    }
                                     className="text-sm font-semibold text-red-700 hover:underline"
                                 >
                                     Try again
@@ -437,7 +552,7 @@ function TeacherExaminations() {
                             </div>
                         ) : (
                             <div className="overflow-x-auto">
-                                <table className="w-full min-w-[850px] text-left">
+                                <table className="w-full min-w-[1050px] text-left">
                                     <thead className="bg-slate-50">
                                         <tr className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                                             <th className="px-5 py-4">
@@ -501,8 +616,7 @@ function TeacherExaminations() {
 
                                                 <td className="px-5 py-4">
                                                     <span
-                                                        className={`rounded-full px-3 py-1 text-xs font-semibold ${statusStyles[exam.status]
-                                                            }`}
+                                                        className={`rounded-full px-3 py-1 text-xs font-semibold ${statusStyles[exam.status]}`}
                                                     >
                                                         {exam.status}
                                                     </span>
@@ -510,18 +624,65 @@ function TeacherExaminations() {
 
                                                 <td className="px-5 py-4">
                                                     {exam.status === 'DRAFT' ? (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => {
-                                                                setSuccessMessage('')
-                                                                setExamToEdit(exam)
-                                                            }}
-                                                            className="inline-flex items-center gap-2 rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
-                                                            aria-label={`Edit ${exam.title}`}
-                                                        >
-                                                            <Pencil size={14} />
-                                                            Edit
-                                                        </button>
+                                                        <div className="flex flex-wrap items-center gap-2">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setSuccessMessage('')
+                                                                    setActionError('')
+                                                                    setExamToEdit(exam)
+                                                                }}
+                                                                disabled={
+                                                                    schedulingExamId === exam.id
+                                                                }
+                                                                className="inline-flex items-center gap-2 rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+                                                                aria-label={`Edit ${exam.title}`}
+                                                            >
+                                                                <Pencil size={14} />
+                                                                Edit
+                                                            </button>
+
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setSuccessMessage('')
+                                                                    setActionError('')
+                                                                    setExamToAllocate(exam)
+                                                                }}
+                                                                disabled={
+                                                                    schedulingExamId === exam.id
+                                                                }
+                                                                className="inline-flex items-center gap-2 rounded-lg border border-indigo-200 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+                                                                aria-label={`Configure Questions for ${exam.title}`}
+                                                            >
+                                                                <BookOpen size={14} />
+                                                                Configure Questions
+                                                            </button>
+
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    void handleScheduleExam(exam)
+                                                                }
+                                                                disabled={
+                                                                    schedulingExamId !== null
+                                                                }
+                                                                className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+                                                                aria-label={`Schedule ${exam.title}`}
+                                                            >
+                                                                {schedulingExamId === exam.id ? (
+                                                                    <LoaderCircle
+                                                                        size={14}
+                                                                        className="animate-spin"
+                                                                    />
+                                                                ) : (
+                                                                    <CalendarDays size={14} />
+                                                                )}
+                                                                {schedulingExamId === exam.id
+                                                                    ? 'Scheduling...'
+                                                                    : 'Schedule'}
+                                                            </button>
+                                                        </div>
                                                     ) : (
                                                         <span className="text-xs text-slate-400">
                                                             —
@@ -552,6 +713,15 @@ function TeacherExaminations() {
                     onClose={() => setExamToEdit(null)}
                     onCreated={handleExamCreated}
                     onUpdated={handleExamUpdated}
+                />
+            )}
+
+            {examToAllocate && (
+                <QuestionAllocationModal
+                    key={examToAllocate.id}
+                    exam={examToAllocate}
+                    onClose={() => setExamToAllocate(null)}
+                    onSaved={handleAllocationSaved}
                 />
             )}
         </div>

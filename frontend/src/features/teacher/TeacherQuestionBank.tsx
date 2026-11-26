@@ -535,7 +535,32 @@ function TeacherQuestionBank() {
     }
 
     useEffect(() => {
-        void fetchQuestions()
+        let active = true
+
+        void questionService
+            .getAllQuestions()
+            .then((response) => {
+                if (!active) return
+
+                setQuestions(response)
+                setError('')
+            })
+            .catch(() => {
+                if (!active) return
+
+                setError(
+                    'Unable to load questions. Please check your connection and try again.',
+                )
+            })
+            .finally(() => {
+                if (active) {
+                    setLoading(false)
+                }
+            })
+
+        return () => {
+            active = false
+        }
     }, [])
 
     useEffect(() => {

@@ -138,6 +138,7 @@ function TeacherAssignments() {
 
                 setExams(availableExams)
                 setStudents(studentData)
+                setAssignmentsLoading(availableExams.length > 0)
 
                 setSelectedExamId((previous) => {
                     if (
@@ -183,48 +184,33 @@ function TeacherAssignments() {
     }, [])
 
     useEffect(() => {
-        if (selectedExamId === null) {
-            setAssignments([])
-            setAssignmentsError('')
-            return
-        }
+        if (selectedExamId === null) return
 
-        let cancelled = false
+        let active = true
 
-        const loadAssignments = async () => {
-            try {
-                setAssignmentsLoading(true)
+        void assignmentService
+            .getExamAssignments(selectedExamId)
+            .then((data) => {
+                if (!active) return
+                setAssignments(data)
                 setAssignmentsError('')
-
-                const data =
-                    await assignmentService.getExamAssignments(
-                        selectedExamId,
-                    )
-
-                if (!cancelled) {
-                    setAssignments(data)
-                }
-            } catch (error: unknown) {
-                if (!cancelled) {
-                    setAssignments([])
-                    setAssignmentsError(
-                        getErrorMessage(
-                            error,
-                            'Unable to load examination assignments.',
-                        ),
-                    )
-                }
-            } finally {
-                if (!cancelled) {
-                    setAssignmentsLoading(false)
-                }
-            }
-        }
-
-        void loadAssignments()
+            })
+            .catch((error: unknown) => {
+                if (!active) return
+                setAssignments([])
+                setAssignmentsError(
+                    getErrorMessage(
+                        error,
+                        'Unable to load examination assignments.',
+                    ),
+                )
+            })
+            .finally(() => {
+                if (active) setAssignmentsLoading(false)
+            })
 
         return () => {
-            cancelled = true
+            active = false
         }
     }, [selectedExamId, refreshKey])
 
@@ -306,6 +292,9 @@ function TeacherAssignments() {
     )
 
     const handleExamChange = (examId: number) => {
+        setAssignments([])
+        setAssignmentsError('')
+        setAssignmentsLoading(true)
         setSelectedExamId(examId)
         setStudentSearch('')
         setSelectedStudentId('')
@@ -514,11 +503,11 @@ function TeacherAssignments() {
 
                         <button
                             type="button"
-                            onClick={() =>
-                                setRefreshKey(
-                                    (previous) => previous + 1,
-                                )
-                            }
+                            onClick={() => {
+                                setAssignmentsLoading(true)
+                                setAssignmentsError('')
+                                setRefreshKey((previous) => previous + 1)
+                            }}
                             disabled={
                                 initialLoading ||
                                 assignmentsLoading ||

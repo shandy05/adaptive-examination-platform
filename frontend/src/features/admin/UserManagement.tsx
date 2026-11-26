@@ -26,26 +26,43 @@ function UserManagement() {
     const [statusFilter, setStatusFilter] = useState('ALL')
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState('')
+    const [refreshKey, setRefreshKey] = useState(0)
 
-    const fetchUsers = async () => {
-        try {
-            setLoading(true)
-            setError('')
-
-            const response = await adminService.getUsers()
-            setUsers(response)
-        } catch {
-            setError(
-                'Unable to load users. Please check your connection and try again.',
-            )
-        } finally {
-            setLoading(false)
-        }
-    }
-
+    // Keep initial loading asynchronous and ignore superseded requests.
     useEffect(() => {
-        void fetchUsers()
-    }, [])
+        let active = true
+
+        void adminService
+            .getUsers()
+            .then((response) => {
+                if (!active) return
+
+                setUsers(response)
+                setError('')
+            })
+            .catch(() => {
+                if (!active) return
+
+                setError(
+                    'Unable to load users. Please check your connection and try again.',
+                )
+            })
+            .finally(() => {
+                if (active) {
+                    setLoading(false)
+                }
+            })
+
+        return () => {
+            active = false
+        }
+    }, [refreshKey])
+
+    const handleRetry = () => {
+        setLoading(true)
+        setError('')
+        setRefreshKey((previous) => previous + 1)
+    }
 
     const filteredUsers = useMemo(() => {
         return users.filter((user) => {
@@ -126,7 +143,7 @@ function UserManagement() {
                         <p className="text-sm text-red-700">{error}</p>
 
                         <button
-                            onClick={() => void fetchUsers()}
+                            onClick={handleRetry}
                             className="flex items-center gap-2 rounded-lg border border-red-200 bg-white px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-100"
                         >
                             <RefreshCw size={15} />
@@ -282,8 +299,8 @@ function UserManagement() {
                                                 <td className="px-5 py-4">
                                                     <span
                                                         className={`rounded-full px-3 py-1 text-xs font-semibold ${status === 'Active'
-                                                                ? 'bg-emerald-50 text-emerald-700'
-                                                                : 'bg-slate-100 text-slate-600'
+                                                            ? 'bg-emerald-50 text-emerald-700'
+                                                            : 'bg-slate-100 text-slate-600'
                                                             }`}
                                                     >
                                                         {status}

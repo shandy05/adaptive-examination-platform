@@ -21,26 +21,45 @@ function ExamManagement() {
     const [subjectFilter, setSubjectFilter] = useState('ALL')
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState('')
+    const [refreshKey, setRefreshKey] = useState(0)
 
-    const fetchExams = async () => {
-        try {
-            setLoading(true)
-            setError('')
-
-            const response = await adminService.getExams()
-            setExams(response)
-        } catch {
-            setError(
-                'Unable to load examinations. Please check your connection and try again.',
-            )
-        } finally {
-            setLoading(false)
-        }
-    }
-
+    // Fetch data asynchronously. State updates run in Promise callbacks,
+    // avoiding synchronous setState calls inside useEffect.
     useEffect(() => {
-        void fetchExams()
-    }, [])
+        let active = true
+
+        void adminService
+            .getExams()
+            .then((response) => {
+                if (!active) return
+
+                setExams(response)
+                setError('')
+            })
+            .catch(() => {
+                if (!active) return
+
+                setError(
+                    'Unable to load examinations. Please check your connection and try again.',
+                )
+            })
+            .finally(() => {
+                if (active) {
+                    setLoading(false)
+                }
+            })
+
+        // Ignore responses from a superseded request or an unmounted page.
+        return () => {
+            active = false
+        }
+    }, [refreshKey])
+
+    const handleRetry = () => {
+        setLoading(true)
+        setError('')
+        setRefreshKey((previous) => previous + 1)
+    }
 
     const filteredExams = useMemo(() => {
         return exams.filter((exam) => {
@@ -132,7 +151,7 @@ function ExamManagement() {
                         <p className="text-sm text-red-700">{error}</p>
 
                         <button
-                            onClick={() => void fetchExams()}
+                            onClick={handleRetry}
                             className="flex items-center gap-2 rounded-lg border border-red-200 bg-white px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-100"
                         >
                             <RefreshCw size={15} />

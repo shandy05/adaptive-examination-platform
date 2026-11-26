@@ -1,5 +1,9 @@
 
-import { Navigate, Route, Routes } from 'react-router-dom'
+import {
+  Navigate,
+  Route,
+  Routes,
+} from 'react-router-dom'
 
 import { useAuth } from './features/auth/AuthContext'
 
@@ -12,8 +16,16 @@ import TeacherExaminations from './features/teacher/TeacherExaminations'
 import TeacherQuestionBank from './features/teacher/TeacherQuestionBank'
 import TeacherAssignments from './features/teacher/TeacherAssignments'
 import TeacherMonitoring from './features/teacher/TeacherMonitoring'
+import TeacherResults from './features/teacher/TeacherResults'
+import TeacherAnalytics from './features/teacher/TeacherAnalytics'
 
+import StudentLayout from './features/student/StudentLayout'
+import StudentHome from './features/student/StudentHome'
 import StudentDashboard from './features/student/StudentDashboard'
+import StudentHistory from './features/student/StudentHistory'
+import StudentResults from './features/student/StudentResults'
+import StudentResultDetail from './features/student/StudentResultDetail'
+import StudentProfile from './features/student/StudentProfile'
 import StudentExamPage from './features/student/StudentExamPage'
 
 import LoginPage from './features/auth/LoginPage'
@@ -66,9 +78,7 @@ function App() {
       {/* Admin Routes */}
       <Route
         element={
-          <ProtectedRoute
-            allowedRoles={['ADMIN']}
-          />
+          <ProtectedRoute allowedRoles={['ADMIN']} />
         }
       >
         <Route
@@ -90,9 +100,7 @@ function App() {
       {/* Teacher Routes */}
       <Route
         element={
-          <ProtectedRoute
-            allowedRoles={['TEACHER']}
-          />
+          <ProtectedRoute allowedRoles={['TEACHER']} />
         }
       >
         <Route
@@ -119,20 +127,58 @@ function App() {
           path="/teacher/monitoring"
           element={<TeacherMonitoring />}
         />
+
+        <Route
+          path="/teacher/results"
+          element={<TeacherResults />}
+        />
+
+        <Route
+          path="/teacher/analytics"
+          element={<TeacherAnalytics />}
+        />
       </Route>
 
       {/* Student Routes */}
       <Route
         element={
-          <ProtectedRoute
-            allowedRoles={['STUDENT']}
-          />
+          <ProtectedRoute allowedRoles={['STUDENT']} />
         }
       >
         <Route
           path="/student"
-          element={<StudentDashboard />}
-        />
+          element={<StudentLayout />}
+        >
+          <Route
+            index
+            element={<StudentHome />}
+          />
+
+          <Route
+            path="exams"
+            element={<StudentDashboard />}
+          />
+
+          <Route
+            path="history"
+            element={<StudentHistory />}
+          />
+
+          <Route
+            path="results"
+            element={<StudentResults />}
+          />
+
+          <Route
+            path="results/:attemptId"
+            element={<StudentResultDetail />}
+          />
+
+          <Route
+            path="profile"
+            element={<StudentProfile />}
+          />
+        </Route>
 
         <Route
           path="/student/attempts/:attemptId"

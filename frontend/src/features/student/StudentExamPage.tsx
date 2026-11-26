@@ -2,7 +2,6 @@
 import { useEffect, useState } from 'react'
 import axios from 'axios'
 import { useNavigate, useParams } from 'react-router-dom'
-
 import {
   AlertCircle,
   ArrowLeft,
@@ -24,26 +23,27 @@ import studentExamService, {
 
 type AnswerMap = Record<number, number>
 
-function getRemainingSeconds(deadline: string): number {
-  const deadlineMs = new Date(deadline).getTime()
+function getRemainingSeconds(deadlineAt: string): number {
+  const deadline = new Date(deadlineAt).getTime()
 
-  if (!Number.isFinite(deadlineMs)) {
+  if (Number.isNaN(deadline)) {
     return 0
   }
 
   return Math.max(
     0,
-    Math.ceil((deadlineMs - Date.now()) / 1000),
+    Math.ceil((deadline - Date.now()) / 1000),
   )
 }
 
-function formatRemainingTime(seconds: number): string {
-  const hours = Math.floor(seconds / 3600)
-  const minutes = Math.floor((seconds % 3600) / 60)
-  const remainingSeconds = seconds % 60
+function formatRemainingTime(totalSeconds: number): string {
+  const safeSeconds = Math.max(0, Math.floor(totalSeconds))
+  const hours = Math.floor(safeSeconds / 3600)
+  const minutes = Math.floor((safeSeconds % 3600) / 60)
+  const seconds = safeSeconds % 60
 
-  return [hours, minutes, remainingSeconds]
-    .map((value) => String(value).padStart(2, '0'))
+  return [hours, minutes, seconds]
+    .map((part) => String(part).padStart(2, '0'))
     .join(':')
 }
 
@@ -51,10 +51,22 @@ function formatDateTime(
   value: string | null | undefined,
 ): string {
   if (!value) {
-    return 'Not available'
+    return '—'
   }
 
-  return value.replace('T', ' ').slice(0, 19)
+  const date = new Date(value)
+
+  if (Number.isNaN(date.getTime())) {
+    return '—'
+  }
+
+  return date.toLocaleString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
 }
 
 function getApiErrorMessage(
@@ -62,25 +74,38 @@ function getApiErrorMessage(
   fallback: string,
 ): string {
   if (axios.isAxiosError(error)) {
-    const data = error.response?.data as
-      | { message?: string }
-      | undefined
+    const responseData: unknown = error.response?.data
 
-    if (data?.message) {
-      return data.message
+    if (
+      typeof responseData === 'string' &&
+      responseData.trim()
+    ) {
+      return responseData
     }
 
-    if (error.response?.status === 401) {
-      return 'Your session has expired. Please sign in again.'
-    }
+    if (
+      responseData &&
+      typeof responseData === 'object'
+    ) {
+      const message =
+        'message' in responseData
+          ? responseData.message
+          : undefined
 
-    if (error.response?.status === 403) {
-      return 'You are not authorized to access this examination.'
+      if (
+        typeof message === 'string' &&
+        message.trim()
+      ) {
+        return message
+      }
     }
+  }
 
-    if (error.response?.status === 404) {
-      return 'The requested examination resource was not found.'
-    }
+  if (
+    error instanceof Error &&
+    error.message.trim()
+  ) {
+    return error.message
   }
 
   return fallback
@@ -92,10 +117,7 @@ function getPersistedAnswers(
   const answers: AnswerMap = {}
 
   for (const question of questions) {
-    if (
-      question.selectedOptionId !== null &&
-      question.selectedOptionId !== undefined
-    ) {
+    if (question.selectedOptionId != null) {
       answers[question.questionId] =
         question.selectedOptionId
     }
@@ -105,11 +127,10 @@ function getPersistedAnswers(
 }
 
 function StudentExamPage() {
-  const navigate = useNavigate()
+  const { attemptId } =
+    useParams<{ attemptId: string }>()
 
-  const { attemptId } = useParams<{
-    attemptId: string
-  }>()
+  const navigate = useNavigate()
 
   const parsedAttemptId = Number(attemptId)
 
@@ -126,57 +147,36 @@ function StudentExamPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  const [currentIndex, setCurrentIndex] = useState(0)
-
   const [selectedAnswers, setSelectedAnswers] =
     useState<AnswerMap>({})
 
   const [savedAnswers, setSavedAnswers] =
     useState<AnswerMap>({})
 
-  const [savingQuestionId, setSavingQuestionId] =
-    useState<number | null>(null)
-
-  const [loadingNext, setLoadingNext] = useState(false)
-
-  const [adaptiveComplete, setAdaptiveComplete] =
-    useState(false)
-
-  const [submitting, setSubmitting] = useState(false)
+  const [currentIndex, setCurrentIndex] = useState(0)
 
   const [remainingSeconds, setRemainingSeconds] =
     useState<number | null>(null)
 
+  const [savingQuestionId, setSavingQuestionId] =
+    useState<number | null>(null)
+
+  const [loadingNext, setLoadingNext] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+
+  const [adaptiveComplete, setAdaptiveComplete] =
+    useState(false)
+
   /*
-   * Load the examination.
+   * Load the existing attempt.
    *
-   * IN_PROGRESS -> Restore questions and saved answers.
-   *
-   * SUBMITTED/EXPIRED -> Retrieve the final result
-   * through the new read-only GET endpoint.
+   * Submitted or expired attempts load their result.
+   * Active attempts restore saved answers.
    */
   useEffect(() => {
     let active = true
 
     const loadAttempt = async () => {
-      setLoading(true)
-      setError('')
-      setAttempt(null)
-      setResult(null)
-
-      setCurrentIndex(0)
-      setSelectedAnswers({})
-      setSavedAnswers({})
-
-      setAdaptiveComplete(false)
-      setRemainingSeconds(null)
-
-      if (!validAttemptId) {
-        setError('Invalid examination attempt ID.')
-        setLoading(false)
-        return
-      }
-
       try {
         const data =
           await studentExamService.getAttempt(
@@ -188,14 +188,12 @@ function StudentExamPage() {
         }
 
         const sortedQuestions = [...data.questions].sort(
-          (a, b) =>
-            a.questionOrder - b.questionOrder,
+          (a, b) => a.questionOrder - b.questionOrder,
         )
 
-        /*
-         * NEW: If the attempt is completed,
-         * retrieve its result before rendering.
-         */
+        const restoredAnswers =
+          getPersistedAnswers(sortedQuestions)
+
         if (
           data.status === 'SUBMITTED' ||
           data.status === 'EXPIRED'
@@ -209,6 +207,9 @@ function StudentExamPage() {
             return
           }
 
+          setSelectedAnswers(restoredAnswers)
+          setSavedAnswers({ ...restoredAnswers })
+
           setAttempt({
             ...data,
             questions: sortedQuestions,
@@ -219,12 +220,6 @@ function StudentExamPage() {
           return
         }
 
-        /*
-         * Otherwise restore the active examination.
-         */
-        const restoredAnswers =
-          getPersistedAnswers(sortedQuestions)
-
         setSelectedAnswers(restoredAnswers)
         setSavedAnswers({ ...restoredAnswers })
 
@@ -232,6 +227,10 @@ function StudentExamPage() {
           ...data,
           questions: sortedQuestions,
         })
+
+        setResult(null)
+        setAdaptiveComplete(false)
+        setError('')
 
         if (data.selectionMode === 'ADAPTIVE') {
           setCurrentIndex(
@@ -256,16 +255,16 @@ function StudentExamPage() {
           getRemainingSeconds(data.deadlineAt),
         )
       } catch (requestError) {
-        if (!active) {
-          return
-        }
+        if (active) {
+          setAttempt(null)
 
-        setError(
-          getApiErrorMessage(
-            requestError,
-            'Unable to load this examination or its result.',
-          ),
-        )
+          setError(
+            getApiErrorMessage(
+              requestError,
+              'Unable to load this examination or its result.',
+            ),
+          )
+        }
       } finally {
         if (active) {
           setLoading(false)
@@ -273,7 +272,9 @@ function StudentExamPage() {
       }
     }
 
-    void loadAttempt()
+    if (validAttemptId) {
+      void loadAttempt()
+    }
 
     return () => {
       active = false
@@ -281,12 +282,21 @@ function StudentExamPage() {
   }, [parsedAttemptId, validAttemptId])
 
   /*
-   * Display countdown for active attempts only.
+   * Countdown timer.
+   *
+   * FIX: Extract stable values from the attempt object.
+   * The effect does not depend on the full attempt.
+   *
+   * This prevents the missing dependency warning
+   * and avoids unnecessary interval restarts.
    */
+  const deadlineAt = attempt?.deadlineAt
+  const attemptStatus = attempt?.status
+
   useEffect(() => {
     if (
-      !attempt ||
-      attempt.status !== 'IN_PROGRESS' ||
+      !deadlineAt ||
+      attemptStatus !== 'IN_PROGRESS' ||
       result
     ) {
       return
@@ -294,7 +304,7 @@ function StudentExamPage() {
 
     const updateTimer = () => {
       setRemainingSeconds(
-        getRemainingSeconds(attempt.deadlineAt),
+        getRemainingSeconds(deadlineAt),
       )
     }
 
@@ -308,9 +318,13 @@ function StudentExamPage() {
     return () => {
       window.clearInterval(intervalId)
     }
-  }, [attempt?.deadlineAt, attempt?.status, result])
+  }, [deadlineAt, attemptStatus, result])
 
+  /*
+   * Examination state.
+   */
   const questions = attempt?.questions ?? []
+
   const currentQuestion = questions[currentIndex]
 
   const isAdaptive =
@@ -384,7 +398,7 @@ function StudentExamPage() {
   }
 
   /*
-   * Persist an answer through Spring Boot.
+   * Save the selected answer to the backend.
    */
   const handleSaveAnswer = async () => {
     if (
@@ -430,7 +444,7 @@ function StudentExamPage() {
   }
 
   /*
-   * Generate the next ADAPTIVE question.
+   * Request the next adaptive question.
    */
   const handleNextAdaptiveQuestion = async () => {
     if (
@@ -452,6 +466,7 @@ function StudentExamPage() {
       setError(
         'Select and save the current answer before requesting the next adaptive question.',
       )
+
       return
     }
 
@@ -478,6 +493,7 @@ function StudentExamPage() {
         setError(
           'This question is already loaded. Refresh the examination to synchronize your attempt.',
         )
+
         return
       }
 
@@ -513,7 +529,7 @@ function StudentExamPage() {
   }
 
   /*
-   * Navigate between allocated questions.
+   * Navigate to the next question.
    */
   const handleNext = () => {
     if (!attempt || !currentQuestion) {
@@ -532,10 +548,7 @@ function StudentExamPage() {
   }
 
   /*
-   * Submit an active examination.
-   *
-   * The POST result immediately opens the same
-   * result view used when reopening an attempt.
+   * Submit the examination.
    */
   const handleSubmit = async () => {
     if (
@@ -559,6 +572,7 @@ function StudentExamPage() {
       setError(
         'You have an unsaved answer. Save it before submitting your examination.',
       )
+
       return
     }
 
@@ -609,6 +623,38 @@ function StudentExamPage() {
   }
 
   /*
+   * Invalid attempt ID.
+   */
+  if (!validAttemptId) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
+        <div className="w-full max-w-md rounded-2xl bg-white p-8 text-center shadow-sm">
+          <AlertCircle
+            size={36}
+            className="mx-auto text-red-500"
+          />
+
+          <h1 className="mt-4 text-xl font-bold">
+            Invalid Examination Attempt
+          </h1>
+
+          <p className="mt-3 text-sm text-slate-600">
+            The attempt ID is invalid.
+          </p>
+
+          <button
+            type="button"
+            onClick={() => navigate('/student')}
+            className="mt-6 rounded-xl bg-blue-600 px-5 py-3 text-white"
+          >
+            Return to Dashboard
+          </button>
+        </div>
+      </main>
+    )
+  }
+
+  /*
    * Loading screen.
    */
   if (loading) {
@@ -622,6 +668,7 @@ function StudentExamPage() {
             size={24}
             className="animate-spin"
           />
+
           Loading examination...
         </div>
       </main>
@@ -629,7 +676,7 @@ function StudentExamPage() {
   }
 
   /*
-   * Failed attempt or result request.
+   * Error screen.
    */
   if (!attempt) {
     return (
@@ -662,11 +709,7 @@ function StudentExamPage() {
   }
 
   /*
-   * NEW: Completed examination result screen.
-   *
-   * This is rendered after both:
-   * 1. A successful submission.
-   * 2. Reopening a completed attempt.
+   * Completed examination result screen.
    */
   if (result) {
     const isExpired =
@@ -730,64 +773,56 @@ function StudentExamPage() {
           </div>
 
           <div className="mt-6 grid grid-cols-2 gap-4">
-            <div className="rounded-xl border border-slate-200 p-4">
-              <p className="text-xs text-slate-500">
-                Questions Delivered
-              </p>
+            {[
+              [
+                'Questions Delivered',
+                attempt.questions.length,
+              ],
+              [
+                'Answers Saved',
+                answeredQuestions,
+              ],
+              [
+                'Examination Mode',
+                attempt.selectionMode,
+              ],
+              [
+                'Attempt ID',
+                `#${result.attemptId}`,
+              ],
+            ].map(([label, value]) => (
+              <div
+                key={label}
+                className="rounded-xl border border-slate-200 p-4"
+              >
+                <p className="text-xs text-slate-500">
+                  {label}
+                </p>
 
-              <p className="mt-2 text-2xl font-bold text-slate-900">
-                {attempt.questions.length}
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 p-4">
-              <p className="text-xs text-slate-500">
-                Answers Saved
-              </p>
-
-              <p className="mt-2 text-2xl font-bold text-slate-900">
-                {answeredQuestions}
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 p-4">
-              <p className="text-xs text-slate-500">
-                Examination Mode
-              </p>
-
-              <p className="mt-2 font-semibold text-slate-900">
-                {attempt.selectionMode}
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 p-4">
-              <p className="text-xs text-slate-500">
-                Attempt ID
-              </p>
-
-              <p className="mt-2 font-semibold text-slate-900">
-                #{result.attemptId}
-              </p>
-            </div>
+                <p className="mt-2 text-xl font-bold text-slate-900">
+                  {value}
+                </p>
+              </div>
+            ))}
           </div>
 
-          <div className="mt-6 space-y-3 border-t border-slate-100 pt-6">
-            <div className="flex flex-wrap justify-between gap-2 text-sm">
+          <div className="mt-6 space-y-3 border-t border-slate-100 pt-6 text-sm">
+            <div className="flex justify-between gap-2">
               <span className="text-slate-500">
                 Started At
               </span>
 
-              <span className="font-medium text-slate-800">
+              <span className="font-medium">
                 {formatDateTime(result.startedAt)}
               </span>
             </div>
 
-            <div className="flex flex-wrap justify-between gap-2 text-sm">
+            <div className="flex justify-between gap-2">
               <span className="text-slate-500">
                 Submitted At
               </span>
 
-              <span className="font-medium text-slate-800">
+              <span className="font-medium">
                 {formatDateTime(result.submittedAt)}
               </span>
             </div>
@@ -805,7 +840,7 @@ function StudentExamPage() {
           <button
             type="button"
             onClick={() => navigate('/student')}
-            className="mt-7 w-full rounded-xl bg-blue-600 px-5 py-3 font-semibold text-white transition hover:bg-blue-700"
+            className="mt-7 w-full rounded-xl bg-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-700"
           >
             Back to Student Dashboard
           </button>
@@ -964,6 +999,7 @@ function StudentExamPage() {
                 size={19}
                 className="shrink-0"
               />
+
               {error}
             </div>
           )}
@@ -1100,7 +1136,6 @@ function StudentExamPage() {
                 setCurrentIndex((previous) =>
                   Math.max(0, previous - 1),
                 )
-
                 setError('')
               }}
               disabled={

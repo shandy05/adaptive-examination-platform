@@ -1,25 +1,20 @@
 
 import { useEffect, useMemo, useState } from 'react'
-import axios from 'axios'
 import {
     Bell,
     BookOpen,
     CalendarDays,
-    CheckCircle2,
     Clock,
-    ListChecks,
     Menu,
-    Pencil,
     Plus,
+    Pencil,
     RefreshCw,
     Search,
-    X,
 } from 'lucide-react'
 
 import { useAuth } from '../auth/AuthContext'
 import TeacherSidebar from './components/TeacherSidebar'
 import CreateExamModal from './components/CreateExamModal'
-import QuestionAllocationModal from './components/QuestionAllocationModal'
 import teacherService from '../../services/teacherService'
 import type { ExamResponse, ExamStatus } from '../../types/exam'
 
@@ -29,26 +24,15 @@ function TeacherExaminations() {
     const [exams, setExams] = useState<ExamResponse[]>([])
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState('')
-
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
     const [createModalOpen, setCreateModalOpen] = useState(false)
-
     const [examToEdit, setExamToEdit] =
         useState<ExamResponse | null>(null)
-
-    const [examForAllocation, setExamForAllocation] =
-        useState<ExamResponse | null>(null)
-
-    const [examToSchedule, setExamToSchedule] =
-        useState<ExamResponse | null>(null)
-
-    const [scheduling, setScheduling] = useState(false)
-    const [scheduleError, setScheduleError] = useState('')
-
     const [successMessage, setSuccessMessage] = useState('')
     const [searchTerm, setSearchTerm] = useState('')
     const [statusFilter, setStatusFilter] = useState('ALL')
 
+    // Manual refresh and retry
     const fetchExams = async () => {
         try {
             setLoading(true)
@@ -65,10 +49,35 @@ function TeacherExaminations() {
         }
     }
 
+    // Initial loading: asynchronous updates only
     useEffect(() => {
-        void fetchExams()
+        let active = true
+
+        void teacherService
+            .getMyExams()
+            .then((response) => {
+                if (!active) return
+
+                setExams(response)
+                setError('')
+            })
+            .catch(() => {
+                if (!active) return
+
+                setError(
+                    'Unable to load your examinations. Please check your connection and try again.',
+                )
+            })
+            .finally(() => {
+                if (active) setLoading(false)
+            })
+
+        return () => {
+            active = false
+        }
     }, [])
 
+    // Handle teacher logout
     useEffect(() => {
         const handleLogout = () => logout()
 
@@ -85,15 +94,11 @@ function TeacherExaminations() {
         }
     }, [logout])
 
+    // Close mobile navigation
     useEffect(() => {
         const handleEscape = (event: KeyboardEvent) => {
             if (event.key === 'Escape') {
                 setMobileMenuOpen(false)
-
-                if (!scheduling) {
-                    setExamToSchedule(null)
-                    setScheduleError('')
-                }
             }
         }
 
@@ -102,20 +107,17 @@ function TeacherExaminations() {
         return () => {
             window.removeEventListener('keydown', handleEscape)
         }
-    }, [scheduling])
+    }, [])
 
     const handleExamCreated = (createdExam: ExamResponse) => {
         setExams((previous) => [
             createdExam,
-            ...previous.filter(
-                (exam) => exam.id !== createdExam.id,
-            ),
+            ...previous.filter((exam) => exam.id !== createdExam.id),
         ])
 
         setSearchTerm('')
         setStatusFilter('ALL')
         setCreateModalOpen(false)
-
         setSuccessMessage(
             `"${createdExam.title}" was created successfully as a draft.`,
         )
@@ -124,117 +126,14 @@ function TeacherExaminations() {
     const handleExamUpdated = (updatedExam: ExamResponse) => {
         setExams((previous) =>
             previous.map((exam) =>
-                exam.id === updatedExam.id
-                    ? updatedExam
-                    : exam,
+                exam.id === updatedExam.id ? updatedExam : exam,
             ),
         )
 
         setExamToEdit(null)
-
         setSuccessMessage(
             `"${updatedExam.title}" was updated successfully.`,
         )
-    }
-
-    const handleAllocationSaved = () => {
-        if (!examForAllocation) {
-            return
-        }
-
-        const examTitle = examForAllocation.title
-
-        setExamForAllocation(null)
-
-        setSuccessMessage(
-            `Question allocation for "${examTitle}" was saved successfully.`,
-        )
-    }
-
-    const openScheduleConfirmation = (exam: ExamResponse) => {
-        if (exam.status !== 'DRAFT') {
-            return
-        }
-
-        setSuccessMessage('')
-        setScheduleError('')
-        setExamToSchedule(exam)
-    }
-
-    const closeScheduleConfirmation = () => {
-        if (scheduling) {
-            return
-        }
-
-        setExamToSchedule(null)
-        setScheduleError('')
-    }
-
-    const handleScheduleExam = async () => {
-        if (
-            !examToSchedule ||
-            examToSchedule.status !== 'DRAFT' ||
-            scheduling
-        ) {
-            return
-        }
-
-        const examId = examToSchedule.id
-        const examTitle = examToSchedule.title
-
-        try {
-            setScheduling(true)
-            setScheduleError('')
-
-            const updatedExam =
-                await teacherService.scheduleExam(examId)
-
-            setExams((previous) =>
-                previous.map((exam) =>
-                    exam.id === examId
-                        ? updatedExam
-                        : exam,
-                ),
-            )
-
-            setExamToSchedule(null)
-
-            setSuccessMessage(
-                `"${examTitle}" was scheduled successfully.`,
-            )
-
-            await fetchExams()
-        } catch (err: unknown) {
-            let message =
-                'Unable to schedule this examination. Please try again.'
-
-            if (axios.isAxiosError(err)) {
-                const data: unknown = err.response?.data
-
-                if (
-                    typeof data === 'object' &&
-                    data !== null &&
-                    'error' in data &&
-                    typeof data.error === 'string'
-                ) {
-                    message = data.error
-                } else if (
-                    typeof data === 'object' &&
-                    data !== null &&
-                    'message' in data &&
-                    typeof data.message === 'string'
-                ) {
-                    message = data.message
-                } else if (!err.response) {
-                    message =
-                        'Cannot connect to the server. Check that the backend is running.'
-                }
-            }
-
-            setScheduleError(message)
-        } finally {
-            setScheduling(false)
-        }
     }
 
     const filteredExams = useMemo(() => {
@@ -246,23 +145,18 @@ function TeacherExaminations() {
                 exam.subject.toLowerCase().includes(normalizedSearch)
 
             const matchesStatus =
-                statusFilter === 'ALL' ||
-                exam.status === statusFilter
+                statusFilter === 'ALL' || exam.status === statusFilter
 
             return matchesSearch && matchesStatus
         })
     }, [exams, searchTerm, statusFilter])
 
     const formatDate = (date: string | null) => {
-        if (!date) {
-            return 'Not scheduled'
-        }
+        if (!date) return 'Not scheduled'
 
         const parsedDate = new Date(date)
 
-        if (Number.isNaN(parsedDate.getTime())) {
-            return '—'
-        }
+        if (Number.isNaN(parsedDate.getTime())) return '—'
 
         return parsedDate.toLocaleString('en-IN', {
             day: 'numeric',
@@ -443,8 +337,7 @@ function TeacherExaminations() {
                                 {loading
                                     ? '—'
                                     : exams.filter(
-                                        (exam) =>
-                                            exam.status === 'SCHEDULED',
+                                        (exam) => exam.status === 'SCHEDULED',
                                     ).length}
                             </p>
                         </article>
@@ -489,24 +382,12 @@ function TeacherExaminations() {
                                     }
                                     className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-700 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                                 >
-                                    <option value="ALL">
-                                        All statuses
-                                    </option>
-                                    <option value="DRAFT">
-                                        Draft
-                                    </option>
-                                    <option value="SCHEDULED">
-                                        Scheduled
-                                    </option>
-                                    <option value="LIVE">
-                                        Live
-                                    </option>
-                                    <option value="COMPLETED">
-                                        Completed
-                                    </option>
-                                    <option value="CANCELLED">
-                                        Cancelled
-                                    </option>
+                                    <option value="ALL">All statuses</option>
+                                    <option value="DRAFT">Draft</option>
+                                    <option value="SCHEDULED">Scheduled</option>
+                                    <option value="LIVE">Live</option>
+                                    <option value="COMPLETED">Completed</option>
+                                    <option value="CANCELLED">Cancelled</option>
                                 </select>
                             </div>
                         </div>
@@ -556,7 +437,7 @@ function TeacherExaminations() {
                             </div>
                         ) : (
                             <div className="overflow-x-auto">
-                                <table className="w-full min-w-[1050px] text-left">
+                                <table className="w-full min-w-[850px] text-left">
                                     <thead className="bg-slate-50">
                                         <tr className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                                             <th className="px-5 py-4">
@@ -620,7 +501,8 @@ function TeacherExaminations() {
 
                                                 <td className="px-5 py-4">
                                                     <span
-                                                        className={`rounded-full px-3 py-1 text-xs font-semibold ${statusStyles[exam.status]}`}
+                                                        className={`rounded-full px-3 py-1 text-xs font-semibold ${statusStyles[exam.status]
+                                                            }`}
                                                     >
                                                         {exam.status}
                                                     </span>
@@ -628,45 +510,18 @@ function TeacherExaminations() {
 
                                                 <td className="px-5 py-4">
                                                     {exam.status === 'DRAFT' ? (
-                                                        <div className="flex flex-wrap items-center gap-2">
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => {
-                                                                    setSuccessMessage('')
-                                                                    setExamToEdit(exam)
-                                                                }}
-                                                                className="inline-flex items-center gap-2 rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
-                                                                aria-label={`Edit ${exam.title}`}
-                                                            >
-                                                                <Pencil size={14} />
-                                                                Edit
-                                                            </button>
-
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => {
-                                                                    setSuccessMessage('')
-                                                                    setExamForAllocation(exam)
-                                                                }}
-                                                                className="inline-flex items-center gap-2 rounded-lg border border-purple-200 px-3 py-2 text-xs font-semibold text-purple-700 hover:bg-purple-50"
-                                                                aria-label={`Allocate questions for ${exam.title}`}
-                                                            >
-                                                                <ListChecks size={14} />
-                                                                Questions
-                                                            </button>
-
-                                                            <button
-                                                                type="button"
-                                                                onClick={() =>
-                                                                    openScheduleConfirmation(exam)
-                                                                }
-                                                                className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700"
-                                                                aria-label={`Schedule ${exam.title}`}
-                                                            >
-                                                                <CalendarDays size={14} />
-                                                                Schedule
-                                                            </button>
-                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setSuccessMessage('')
+                                                                setExamToEdit(exam)
+                                                            }}
+                                                            className="inline-flex items-center gap-2 rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                                                            aria-label={`Edit ${exam.title}`}
+                                                        >
+                                                            <Pencil size={14} />
+                                                            Edit
+                                                        </button>
                                                     ) : (
                                                         <span className="text-xs text-slate-400">
                                                             —
@@ -698,163 +553,6 @@ function TeacherExaminations() {
                     onCreated={handleExamCreated}
                     onUpdated={handleExamUpdated}
                 />
-            )}
-
-            {examForAllocation && (
-                <QuestionAllocationModal
-                    key={examForAllocation.id}
-                    exam={examForAllocation}
-                    onClose={() => setExamForAllocation(null)}
-                    onSaved={handleAllocationSaved}
-                />
-            )}
-
-            {examToSchedule && (
-                <div
-                    className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4"
-                    role="presentation"
-                >
-                    <div
-                        role="dialog"
-                        aria-modal="true"
-                        aria-labelledby="schedule-exam-title"
-                        className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
-                    >
-                        <div className="flex items-start justify-between gap-4">
-                            <div className="flex items-center gap-3">
-                                <div className="rounded-xl bg-emerald-50 p-3 text-emerald-600">
-                                    <CalendarDays size={24} />
-                                </div>
-
-                                <div>
-                                    <h2
-                                        id="schedule-exam-title"
-                                        className="text-lg font-bold text-slate-900"
-                                    >
-                                        Schedule Examination
-                                    </h2>
-
-                                    <p className="mt-1 text-xs text-slate-500">
-                                        Confirm examination scheduling
-                                    </p>
-                                </div>
-                            </div>
-
-                            <button
-                                type="button"
-                                onClick={closeScheduleConfirmation}
-                                disabled={scheduling}
-                                aria-label="Close schedule confirmation"
-                                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50"
-                            >
-                                <X size={19} />
-                            </button>
-                        </div>
-
-                        <p className="mt-6 text-sm text-slate-600">
-                            Are you sure you want to schedule
-                            {' '}
-                            <span className="font-semibold text-slate-900">
-                                {examToSchedule.title}
-                            </span>
-                            ?
-                        </p>
-
-                        <div className="mt-4 space-y-3 rounded-xl bg-slate-50 p-4">
-                            <div className="flex justify-between gap-4 text-sm">
-                                <span className="text-slate-500">
-                                    Subject
-                                </span>
-                                <span className="font-semibold text-slate-800">
-                                    {examToSchedule.subject}
-                                </span>
-                            </div>
-
-                            <div className="flex justify-between gap-4 text-sm">
-                                <span className="text-slate-500">
-                                    Selection
-                                </span>
-                                <span className="font-semibold text-slate-800">
-                                    {examToSchedule.selectionMode}
-                                </span>
-                            </div>
-
-                            <div className="flex justify-between gap-4 text-sm">
-                                <span className="text-slate-500">
-                                    Total Marks
-                                </span>
-                                <span className="font-semibold text-slate-800">
-                                    {examToSchedule.totalMarks}
-                                </span>
-                            </div>
-
-                            <div className="flex justify-between gap-4 text-sm">
-                                <span className="text-slate-500">
-                                    Start
-                                </span>
-                                <span className="text-right font-semibold text-slate-800">
-                                    {formatDate(examToSchedule.startTime)}
-                                </span>
-                            </div>
-
-                            <div className="flex justify-between gap-4 text-sm">
-                                <span className="text-slate-500">
-                                    End
-                                </span>
-                                <span className="text-right font-semibold text-slate-800">
-                                    {formatDate(examToSchedule.endTime)}
-                                </span>
-                            </div>
-                        </div>
-
-                        <p className="mt-4 text-xs text-slate-500">
-                            The server will validate the question allocation
-                            and examination settings before scheduling.
-                        </p>
-
-                        {scheduleError && (
-                            <div
-                                role="alert"
-                                className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
-                            >
-                                {scheduleError}
-                            </div>
-                        )}
-
-                        <div className="mt-6 flex justify-end gap-3">
-                            <button
-                                type="button"
-                                onClick={closeScheduleConfirmation}
-                                disabled={scheduling}
-                                className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                            >
-                                Cancel
-                            </button>
-
-                            <button
-                                type="button"
-                                onClick={() => void handleScheduleExam()}
-                                disabled={scheduling}
-                                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
-                            >
-                                {scheduling ? (
-                                    <>
-                                        <RefreshCw
-                                            size={16}
-                                            className="animate-spin"
-                                        />
-                                        Scheduling...
-                                    </>
-                                ) : (
-                                    <>
-                                        <CheckCircle2 size={16} />
-                                        Confirm Schedule
-                                    </>
-                                )}
-                            </button>
-                        </div>
-                    </div>
-                </div>
             )}
         </div>
     )

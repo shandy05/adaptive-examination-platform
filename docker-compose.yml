@@ -3,14 +3,91 @@ services:
     image: postgres:16
     container_name: exam-postgres
     restart: unless-stopped
+
     environment:
       POSTGRES_DB: exam_platform
       POSTGRES_USER: exam_user
-      POSTGRES_PASSWORD: local_dev_password
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
+
     volumes:
       - postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U exam_user -d exam_platform
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+
+    container_name: exam-backend
+    restart: unless-stopped
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      PORT: "8080"
+
+      TZ: Asia/Kolkata
+      JAVA_TOOL_OPTIONS: "-Duser.timezone=Asia/Kolkata"
+
+      DB_URL: jdbc:postgresql://postgres:5432/exam_platform
+      DB_USERNAME: exam_user
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+
+      APP_CORS_ALLOWED_ORIGIN: http://localhost:8082
+      WS_ALLOWED_ORIGINS: http://localhost:8082
+
+    ports:
+      - "127.0.0.1:8081:8080"
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl -fsS http://localhost:8080/actuator/health > /dev/null || exit 1
+      interval: 15s
+      timeout: 5s
+      start_period: 45s
+      retries: 5
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: "/api"
+
+    container_name: exam-frontend
+    restart: unless-stopped
+
+    depends_on:
+      backend:
+        condition: service_healthy
+
+    ports:
+      - "127.0.0.1:8082:80"
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget -q -O /dev/null http://127.0.0.1/ || exit 1
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 5
 
 volumes:
   postgres_data:

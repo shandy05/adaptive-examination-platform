@@ -64,10 +64,32 @@ const API_BASE_URL =
     import.meta.env.VITE_API_BASE_URL ||
     'http://localhost:8080/api'
 
-const WEBSOCKET_URL =
-    API_BASE_URL
-        .replace(/\/api\/?$/, '')
-        .replace(/^http/, 'ws') + '/ws'
+function getWebSocketUrl(): string {
+
+    const url = new URL(
+        API_BASE_URL,
+        window.location.origin,
+    )
+
+    // Remove the REST API suffix while preserving
+    // any optional reverse-proxy base path.
+    url.pathname =
+        url.pathname
+            .replace(/\/api\/?$/, '')
+            .replace(/\/$/, '') + '/ws'
+
+    // Match the WebSocket security protocol
+    // to the HTTP protocol.
+    url.protocol =
+        url.protocol === 'https:' ? 'wss:' : 'ws:'
+
+    url.search = ''
+    url.hash = ''
+
+    return url.toString()
+}
+
+const WEBSOCKET_URL = getWebSocketUrl()
 
 export function connectToExamMonitoring({
     examId,

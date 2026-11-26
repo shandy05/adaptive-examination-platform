@@ -51,6 +51,8 @@ services:
       APP_CORS_ALLOWED_ORIGIN: http://localhost:8082
       WS_ALLOWED_ORIGINS: http://localhost:8082
 
+      APP_RATE_LIMIT_TRUSTED_PROXY_HOST: frontend
+
     ports:
       - "127.0.0.1:8081:8080"
 
@@ -67,6 +69,7 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+
       args:
         VITE_API_BASE_URL: "/api"
 

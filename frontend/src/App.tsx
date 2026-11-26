@@ -1,4 +1,5 @@
 
+import { Suspense, lazy } from 'react'
 import {
   Navigate,
   Route,
@@ -6,34 +7,114 @@ import {
 } from 'react-router-dom'
 
 import { useAuth } from './features/auth/AuthContext'
-
-import AdminDashboard from './features/admin/AdminDashboard'
-import ExamManagement from './features/admin/ExamManagement'
-import UserManagement from './features/admin/UserManagement'
-
-import TeacherDashboard from './features/teacher/TeacherDashboard'
-import TeacherExaminations from './features/teacher/TeacherExaminations'
-import TeacherQuestionBank from './features/teacher/TeacherQuestionBank'
-import TeacherAssignments from './features/teacher/TeacherAssignments'
-import TeacherMonitoring from './features/teacher/TeacherMonitoring'
-import TeacherResults from './features/teacher/TeacherResults'
-import TeacherAnalytics from './features/teacher/TeacherAnalytics'
-
-import StudentLayout from './features/student/StudentLayout'
-import StudentHome from './features/student/StudentHome'
-import StudentDashboard from './features/student/StudentDashboard'
-import StudentHistory from './features/student/StudentHistory'
-import StudentResults from './features/student/StudentResults'
-import StudentResultDetail from './features/student/StudentResultDetail'
-import StudentProfile from './features/student/StudentProfile'
-import StudentExamPage from './features/student/StudentExamPage'
-
-import LoginPage from './features/auth/LoginPage'
-import RegisterPage from './features/auth/RegisterPage'
-
 import ProtectedRoute from './routes/ProtectedRoute'
 
 import type { UserRole } from './types/auth'
+
+// Public pages
+const LoginPage = lazy(
+  () => import('./features/auth/LoginPage')
+)
+
+const RegisterPage = lazy(
+  () => import('./features/auth/RegisterPage')
+)
+
+// Admin pages
+const AdminDashboard = lazy(
+  () => import('./features/admin/AdminDashboard')
+)
+
+const ExamManagement = lazy(
+  () => import('./features/admin/ExamManagement')
+)
+
+const UserManagement = lazy(
+  () => import('./features/admin/UserManagement')
+)
+
+// Teacher pages
+const TeacherDashboard = lazy(
+  () => import('./features/teacher/TeacherDashboard')
+)
+
+const TeacherExaminations = lazy(
+  () => import('./features/teacher/TeacherExaminations')
+)
+
+const TeacherQuestionBank = lazy(
+  () => import('./features/teacher/TeacherQuestionBank')
+)
+
+const TeacherAssignments = lazy(
+  () => import('./features/teacher/TeacherAssignments')
+)
+
+const TeacherMonitoring = lazy(
+  () => import('./features/teacher/TeacherMonitoring')
+)
+
+const TeacherResults = lazy(
+  () => import('./features/teacher/TeacherResults')
+)
+
+const TeacherAnalytics = lazy(
+  () => import('./features/teacher/TeacherAnalytics')
+)
+
+// Student pages
+const StudentLayout = lazy(
+  () => import('./features/student/StudentLayout')
+)
+
+const StudentHome = lazy(
+  () => import('./features/student/StudentHome')
+)
+
+const StudentDashboard = lazy(
+  () => import('./features/student/StudentDashboard')
+)
+
+const StudentHistory = lazy(
+  () => import('./features/student/StudentHistory')
+)
+
+const StudentResults = lazy(
+  () => import('./features/student/StudentResults')
+)
+
+const StudentResultDetail = lazy(
+  () => import('./features/student/StudentResultDetail')
+)
+
+const StudentProfile = lazy(
+  () => import('./features/student/StudentProfile')
+)
+
+const StudentExamPage = lazy(
+  () => import('./features/student/StudentExamPage')
+)
+
+function PageLoadingFallback() {
+  return (
+    <main
+      className="flex min-h-screen items-center justify-center bg-slate-50 px-4"
+      role="status"
+      aria-live="polite"
+    >
+      <div className="flex flex-col items-center gap-4">
+        <div
+          className="h-10 w-10 animate-spin rounded-full border-4 border-slate-200 border-t-blue-600"
+          aria-hidden="true"
+        />
+
+        <p className="text-sm font-medium text-slate-600">
+          Loading ExamSphere...
+        </p>
+      </div>
+    </main>
+  )
+}
 
 function HomeRedirect() {
   const { user, isAuthenticated } = useAuth()
@@ -58,140 +139,142 @@ function HomeRedirect() {
 
 function App() {
   return (
-    <Routes>
-      {/* Public Routes */}
-      <Route
-        path="/"
-        element={<HomeRedirect />}
-      />
-
-      <Route
-        path="/login"
-        element={<LoginPage />}
-      />
-
-      <Route
-        path="/register"
-        element={<RegisterPage />}
-      />
-
-      {/* Admin Routes */}
-      <Route
-        element={
-          <ProtectedRoute allowedRoles={['ADMIN']} />
-        }
-      >
+    <Suspense fallback={<PageLoadingFallback />}>
+      <Routes>
+        {/* Public Routes */}
         <Route
-          path="/admin"
-          element={<AdminDashboard />}
+          path="/"
+          element={<HomeRedirect />}
         />
 
         <Route
-          path="/admin/users"
-          element={<UserManagement />}
+          path="/login"
+          element={<LoginPage />}
         />
 
         <Route
-          path="/admin/exams"
-          element={<ExamManagement />}
-        />
-      </Route>
-
-      {/* Teacher Routes */}
-      <Route
-        element={
-          <ProtectedRoute allowedRoles={['TEACHER']} />
-        }
-      >
-        <Route
-          path="/teacher"
-          element={<TeacherDashboard />}
+          path="/register"
+          element={<RegisterPage />}
         />
 
+        {/* Admin Routes */}
         <Route
-          path="/teacher/exams"
-          element={<TeacherExaminations />}
-        />
-
-        <Route
-          path="/teacher/questions"
-          element={<TeacherQuestionBank />}
-        />
-
-        <Route
-          path="/teacher/assignments"
-          element={<TeacherAssignments />}
-        />
-
-        <Route
-          path="/teacher/monitoring"
-          element={<TeacherMonitoring />}
-        />
-
-        <Route
-          path="/teacher/results"
-          element={<TeacherResults />}
-        />
-
-        <Route
-          path="/teacher/analytics"
-          element={<TeacherAnalytics />}
-        />
-      </Route>
-
-      {/* Student Routes */}
-      <Route
-        element={
-          <ProtectedRoute allowedRoles={['STUDENT']} />
-        }
-      >
-        <Route
-          path="/student"
-          element={<StudentLayout />}
+          element={
+            <ProtectedRoute allowedRoles={['ADMIN']} />
+          }
         >
           <Route
-            index
-            element={<StudentHome />}
+            path="/admin"
+            element={<AdminDashboard />}
           />
 
           <Route
-            path="exams"
-            element={<StudentDashboard />}
+            path="/admin/users"
+            element={<UserManagement />}
           />
 
           <Route
-            path="history"
-            element={<StudentHistory />}
-          />
-
-          <Route
-            path="results"
-            element={<StudentResults />}
-          />
-
-          <Route
-            path="results/:attemptId"
-            element={<StudentResultDetail />}
-          />
-
-          <Route
-            path="profile"
-            element={<StudentProfile />}
+            path="/admin/exams"
+            element={<ExamManagement />}
           />
         </Route>
 
+        {/* Teacher Routes */}
         <Route
-          path="/student/attempts/:attemptId"
-          element={<StudentExamPage />}
-        />
-      </Route>
+          element={
+            <ProtectedRoute allowedRoles={['TEACHER']} />
+          }
+        >
+          <Route
+            path="/teacher"
+            element={<TeacherDashboard />}
+          />
 
-      {/* Fallback Route */}
-      <Route
-        path="*"
-        element={<HomeRedirect />}
-      />
-    </Routes>
+          <Route
+            path="/teacher/exams"
+            element={<TeacherExaminations />}
+          />
+
+          <Route
+            path="/teacher/questions"
+            element={<TeacherQuestionBank />}
+          />
+
+          <Route
+            path="/teacher/assignments"
+            element={<TeacherAssignments />}
+          />
+
+          <Route
+            path="/teacher/monitoring"
+            element={<TeacherMonitoring />}
+          />
+
+          <Route
+            path="/teacher/results"
+            element={<TeacherResults />}
+          />
+
+          <Route
+            path="/teacher/analytics"
+            element={<TeacherAnalytics />}
+          />
+        </Route>
+
+        {/* Student Routes */}
+        <Route
+          element={
+            <ProtectedRoute allowedRoles={['STUDENT']} />
+          }
+        >
+          <Route
+            path="/student"
+            element={<StudentLayout />}
+          >
+            <Route
+              index
+              element={<StudentHome />}
+            />
+
+            <Route
+              path="exams"
+              element={<StudentDashboard />}
+            />
+
+            <Route
+              path="history"
+              element={<StudentHistory />}
+            />
+
+            <Route
+              path="results"
+              element={<StudentResults />}
+            />
+
+            <Route
+              path="results/:attemptId"
+              element={<StudentResultDetail />}
+            />
+
+            <Route
+              path="profile"
+              element={<StudentProfile />}
+            />
+          </Route>
+
+          <Route
+            path="/student/attempts/:attemptId"
+            element={<StudentExamPage />}
+          />
+        </Route>
+
+        {/* Fallback Route */}
+        <Route
+          path="*"
+          element={<HomeRedirect />}
+        />
+      </Routes>
+    </Suspense>
   )
 }
 

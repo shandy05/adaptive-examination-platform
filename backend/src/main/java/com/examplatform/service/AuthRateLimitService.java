@@ -28,20 +28,24 @@ public class AuthRateLimitService {
 
     private static final int MAX_ATTEMPTS = 5;
 
-    private static final long WINDOW_MILLIS = Duration.ofMinutes(15).toMillis();
+    private static final long WINDOW_MILLIS =
+            Duration.ofMinutes(15).toMillis();
 
     private static final int MAX_BUCKETS = 20_000;
 
     private final Clock clock;
     private final String trustedProxyHost;
 
-    private final ConcurrentHashMap<String, RateWindow> loginAttempts = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, RateWindow>
+            loginAttempts = new ConcurrentHashMap<>();
 
-    private final ConcurrentHashMap<String, RateWindow> registrationAttempts = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, RateWindow>
+            registrationAttempts = new ConcurrentHashMap<>();
 
     @Autowired
     public AuthRateLimitService(
-            @Value("${app.rate-limit.trusted-proxy-host:}") String trustedProxyHost) {
+            @Value("${app.rate-limit.trusted-proxy-host:}")
+            String trustedProxyHost) {
 
         this(Clock.systemUTC(), trustedProxyHost);
     }
@@ -51,14 +55,17 @@ public class AuthRateLimitService {
             String trustedProxyHost) {
 
         this.clock = Objects.requireNonNull(clock);
-        this.trustedProxyHost = trustedProxyHost == null
-                ? ""
-                : trustedProxyHost.trim();
+
+        this.trustedProxyHost =
+                trustedProxyHost == null
+                        ? ""
+                        : trustedProxyHost.trim();
     }
 
     public void recordLoginAttempt(String email) {
 
-        String normalizedEmail = normalizeEmail(email);
+        String normalizedEmail =
+                normalizeEmail(email);
 
         String key = hash(normalizedEmail);
 
@@ -70,9 +77,11 @@ public class AuthRateLimitService {
 
     public void clearLoginAttempts(String email) {
 
-        String normalizedEmail = normalizeEmail(email);
+        String normalizedEmail =
+                normalizeEmail(email);
 
-        loginAttempts.remove(hash(normalizedEmail));
+        loginAttempts.remove(
+                hash(normalizedEmail));
     }
 
     public void recordRegistrationRequest(
@@ -93,7 +102,14 @@ public class AuthRateLimitService {
 
         long now = clock.millis();
 
-        // Bound memory usage in the single-instance limiter.
+        /*
+         * Keep the in-memory bucket count bounded
+         * during ordinary single-instance operation.
+         *
+         * This size check is not globally atomic
+         * across different keys. A shared limiter
+         * or gateway is recommended when scaling.
+         */
         if (buckets.size() >= MAX_BUCKETS
                 && !buckets.containsKey(key)) {
 
@@ -104,12 +120,18 @@ public class AuthRateLimitService {
             }
         }
 
-        AtomicBoolean denied = new AtomicBoolean(false);
+        AtomicBoolean denied =
+                new AtomicBoolean(false);
 
+        /*
+         * ConcurrentHashMap.compute() performs
+         * atomic updates for a particular key.
+         */
         buckets.compute(key, (ignored, previous) -> {
 
             if (previous == null
-                    || now - previous.startedAtMillis() >= WINDOW_MILLIS) {
+                    || now - previous.startedAtMillis()
+                            >= WINDOW_MILLIS) {
 
                 return new RateWindow(now, 1);
             }
@@ -134,7 +156,9 @@ public class AuthRateLimitService {
             ConcurrentHashMap<String, RateWindow> buckets,
             long now) {
 
-        buckets.entrySet().removeIf(entry -> now - entry.getValue().startedAtMillis() >= WINDOW_MILLIS);
+        buckets.entrySet().removeIf(entry ->
+                now - entry.getValue().startedAtMillis()
+                        >= WINDOW_MILLIS);
     }
 
     private ResponseStatusException tooManyRequests(
@@ -145,10 +169,21 @@ public class AuthRateLimitService {
                 message);
     }
 
+    /*
+     * Resolve the client IP safely.
+     *
+     * Never trust X-Real-IP unless the direct
+     * connection comes from the configured
+     * trusted reverse proxy.
+     *
+     * If the header is malformed, use the
+     * direct remote address instead.
+     */
     private String resolveClientIp(
             HttpServletRequest request) {
 
-        String remoteAddress = request.getRemoteAddr();
+        String remoteAddress =
+                request.getRemoteAddr();
 
         if (remoteAddress == null
                 || remoteAddress.isBlank()) {
@@ -156,23 +191,27 @@ public class AuthRateLimitService {
             remoteAddress = "unknown";
         }
 
-        // Only accept the proxy's reported client address
-        // when the immediate caller is the configured
-        // trusted reverse proxy.
         if (!isTrustedProxy(remoteAddress)) {
             return remoteAddress;
         }
 
-        String realIp = request.getHeader("X-Real-IP");
+        String forwardedAddress =
+                normalizeIpLiteral(
+                        request.getHeader("X-Real-IP"));
 
-        if (isValidIpHeader(realIp)) {
-            return realIp.trim();
+        if (forwardedAddress != null) {
+            return forwardedAddress;
         }
 
         return remoteAddress;
     }
 
-    private boolean isTrustedProxy(String remoteAddress) {
+    /*
+     * Verify that the immediate connection
+     * originates from the configured proxy.
+     */
+    private boolean isTrustedProxy(
+            String remoteAddress) {
 
         if (trustedProxyHost.isBlank()) {
             return false;
@@ -182,27 +221,122 @@ public class AuthRateLimitService {
             return Arrays.stream(
                     InetAddress.getAllByName(
                             trustedProxyHost))
-                    .anyMatch(address -> address.getHostAddress()
-                            .equals(remoteAddress));
+                    .anyMatch(address ->
+                            address.getHostAddress()
+                                    .equals(remoteAddress));
 
         } catch (UnknownHostException exception) {
             return false;
         }
     }
 
-    private boolean isValidIpHeader(String value) {
+    /*
+     * Validate and normalize an IP literal.
+     *
+     * Valid examples:
+     *   203.0.113.10
+     *   2001:db8::1
+     *   ::1
+     *
+     * Invalid examples:
+     *   999.999.999.999
+     *   888.888.888.888
+     *   attacker.example.com
+     *   203.0.113.10,198.51.100.20
+     *
+     * Normalization ensures equivalent valid
+     * representations share a rate-limit key.
+     */
+    private String normalizeIpLiteral(
+            String value) {
 
         if (value == null) {
-            return false;
+            return null;
         }
 
         String address = value.trim();
 
-        return !address.isEmpty()
-                && address.length() <= 45
-                && address.matches("[0-9a-fA-F:.]+")
-                && (address.contains(".")
-                        || address.contains(":"));
+        if (address.isEmpty()
+                || address.length() > 45) {
+
+            return null;
+        }
+
+        /*
+         * IPv6 literals contain a colon.
+         *
+         * Restrict characters to numeric address
+         * syntax before passing the value to Java's
+         * IP address parser.
+         *
+         * This prevents accepting hostnames.
+         */
+        if (address.contains(":")) {
+
+            if (!address.matches("[0-9a-fA-F:.]+")) {
+                return null;
+            }
+
+            try {
+                InetAddress parsed =
+                        InetAddress.getByName(address);
+
+                return parsed.getHostAddress();
+
+            } catch (UnknownHostException exception) {
+                return null;
+            }
+        }
+
+        /*
+         * Strict IPv4 validation.
+         *
+         * Require exactly four decimal octets.
+         * Each octet must be between 0 and 255.
+         *
+         * Reject leading zeros to avoid multiple
+         * textual representations of one address.
+         */
+        String[] octets =
+                address.split("\\.", -1);
+
+        if (octets.length != 4) {
+            return null;
+        }
+
+        StringBuilder normalized =
+                new StringBuilder();
+
+        for (int index = 0;
+                index < octets.length;
+                index++) {
+
+            String octet = octets[index];
+
+            if (!octet.matches("[0-9]{1,3}")) {
+                return null;
+            }
+
+            if (octet.length() > 1
+                    && octet.startsWith("0")) {
+
+                return null;
+            }
+
+            int number = Integer.parseInt(octet);
+
+            if (number > 255) {
+                return null;
+            }
+
+            if (index > 0) {
+                normalized.append('.');
+            }
+
+            normalized.append(number);
+        }
+
+        return normalized.toString();
     }
 
     private String normalizeEmail(String email) {
@@ -215,14 +349,17 @@ public class AuthRateLimitService {
     private String hash(String value) {
 
         try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            MessageDigest digest =
+                    MessageDigest.getInstance("SHA-256");
 
             byte[] result = digest.digest(
-                    value.getBytes(StandardCharsets.UTF_8));
+                    value.getBytes(
+                            StandardCharsets.UTF_8));
 
             return HexFormat.of().formatHex(result);
 
         } catch (NoSuchAlgorithmException exception) {
+
             throw new IllegalStateException(
                     "SHA-256 is unavailable",
                     exception);

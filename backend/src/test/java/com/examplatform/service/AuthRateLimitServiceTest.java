@@ -13,220 +13,397 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 
+import java.util.ArrayList;
+import java.util.List;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class AuthRateLimitServiceTest {
 
-    private MutableClock clock;
-    private AuthRateLimitService rateLimitService;
+        private MutableClock clock;
+        private AuthRateLimitService rateLimitService;
 
-    @BeforeEach
-    void setUp() {
+        @BeforeEach
+        void setUp() {
 
-        clock = new MutableClock();
+                clock = new MutableClock();
 
-        rateLimitService = new AuthRateLimitService(
-                clock,
-                "");
-    }
-
-    @Test
-    void allowsFiveLoginAttempts() {
-
-        for (int attempt = 0; attempt < 5; attempt++) {
-            assertDoesNotThrow(() -> rateLimitService.recordLoginAttempt(
-                    "student@example.com"));
-        }
-    }
-
-    @Test
-    void blocksSixthLoginAttempt() {
-
-        for (int attempt = 0; attempt < 5; attempt++) {
-            rateLimitService.recordLoginAttempt(
-                    "student@example.com");
+                rateLimitService = new AuthRateLimitService(
+                                clock,
+                                "");
         }
 
-        ResponseStatusException exception = assertThrows(
-                ResponseStatusException.class,
-                () -> rateLimitService
-                        .recordLoginAttempt(
+        @Test
+        void allowsFiveLoginAttempts() {
+
+                for (int attempt = 0; attempt < 5; attempt++) {
+                        assertDoesNotThrow(() -> rateLimitService.recordLoginAttempt(
+                                        "student@example.com"));
+                }
+        }
+
+        @Test
+        void blocksSixthLoginAttempt() {
+
+                for (int attempt = 0; attempt < 5; attempt++) {
+                        rateLimitService.recordLoginAttempt(
+                                        "student@example.com");
+                }
+
+                ResponseStatusException exception = assertThrows(
+                                ResponseStatusException.class,
+                                () -> rateLimitService.recordLoginAttempt(
+                                                "student@example.com"));
+
+                assertEquals(
+                                429,
+                                exception.getStatusCode().value());
+        }
+
+        @Test
+        void loginEmailIsCaseInsensitive() {
+
+                for (int attempt = 0; attempt < 5; attempt++) {
+                        rateLimitService.recordLoginAttempt(
+                                        "Student@Example.com");
+                }
+
+                assertThrows(
+                                ResponseStatusException.class,
+                                () -> rateLimitService.recordLoginAttempt(
+                                                "student@example.com"));
+        }
+
+        @Test
+        void successfulLoginClearsAttempts() {
+
+                for (int attempt = 0; attempt < 5; attempt++) {
+                        rateLimitService.recordLoginAttempt(
+                                        "student@example.com");
+                }
+
+                rateLimitService.clearLoginAttempts(
+                                "student@example.com");
+
+                assertDoesNotThrow(() -> rateLimitService.recordLoginAttempt(
                                 "student@example.com"));
-
-        assertEquals(
-                429,
-                exception.getStatusCode().value());
-    }
-
-    @Test
-    void loginEmailIsCaseInsensitive() {
-
-        for (int attempt = 0; attempt < 5; attempt++) {
-            rateLimitService.recordLoginAttempt(
-                    "Student@Example.com");
         }
 
-        assertThrows(
-                ResponseStatusException.class,
-                () -> rateLimitService.recordLoginAttempt(
-                        "student@example.com"));
-    }
+        @Test
+        void loginLimitExpiresAfterFifteenMinutes() {
 
-    @Test
-    void successfulLoginClearsAttempts() {
+                for (int attempt = 0; attempt < 5; attempt++) {
+                        rateLimitService.recordLoginAttempt(
+                                        "student@example.com");
+                }
 
-        for (int attempt = 0; attempt < 5; attempt++) {
-            rateLimitService.recordLoginAttempt(
-                    "student@example.com");
+                clock.advance(Duration.ofMinutes(16));
+
+                assertDoesNotThrow(() -> rateLimitService.recordLoginAttempt(
+                                "student@example.com"));
         }
 
-        rateLimitService.clearLoginAttempts(
-                "student@example.com");
+        @Test
+        void registrationIsLimitedPerIp() {
 
-        assertDoesNotThrow(() -> rateLimitService.recordLoginAttempt(
-                "student@example.com"));
-    }
+                MockHttpServletRequest request = new MockHttpServletRequest();
 
-    @Test
-    void loginLimitExpiresAfterFifteenMinutes() {
+                request.setRemoteAddr("203.0.113.10");
 
-        for (int attempt = 0; attempt < 5; attempt++) {
-            rateLimitService.recordLoginAttempt(
-                    "student@example.com");
+                for (int attempt = 0; attempt < 5; attempt++) {
+                        rateLimitService.recordRegistrationRequest(
+                                        request);
+                }
+
+                ResponseStatusException exception = assertThrows(
+                                ResponseStatusException.class,
+                                () -> rateLimitService.recordRegistrationRequest(
+                                                request));
+
+                assertEquals(
+                                429,
+                                exception.getStatusCode().value());
         }
 
-        clock.advance(Duration.ofMinutes(16));
+        @Test
+        void differentRegistrationIpsHaveSeparateLimits() {
 
-        assertDoesNotThrow(() -> rateLimitService.recordLoginAttempt(
-                "student@example.com"));
-    }
+                MockHttpServletRequest first = new MockHttpServletRequest();
 
-    @Test
-    void registrationIsLimitedPerIp() {
+                first.setRemoteAddr("203.0.113.10");
 
-        MockHttpServletRequest request = new MockHttpServletRequest();
+                MockHttpServletRequest second = new MockHttpServletRequest();
 
-        request.setRemoteAddr("203.0.113.10");
+                second.setRemoteAddr("203.0.113.11");
 
-        for (int attempt = 0; attempt < 5; attempt++) {
-            rateLimitService.recordRegistrationRequest(
-                    request);
+                for (int attempt = 0; attempt < 5; attempt++) {
+                        rateLimitService.recordRegistrationRequest(
+                                        first);
+                }
+
+                assertDoesNotThrow(() -> rateLimitService.recordRegistrationRequest(
+                                second));
         }
 
-        ResponseStatusException exception = assertThrows(
-                ResponseStatusException.class,
-                () -> rateLimitService
-                        .recordRegistrationRequest(request));
+        @Test
+        void untrustedForwardedIpHeaderIsIgnored() {
 
-        assertEquals(
-                429,
-                exception.getStatusCode().value());
-    }
+                MockHttpServletRequest request = new MockHttpServletRequest();
 
-    @Test
-    void differentRegistrationIpsHaveSeparateLimits() {
+                request.setRemoteAddr("203.0.113.10");
 
-        MockHttpServletRequest first = new MockHttpServletRequest();
+                request.addHeader(
+                                "X-Real-IP",
+                                "198.51.100.20");
 
-        first.setRemoteAddr("203.0.113.10");
+                for (int attempt = 0; attempt < 5; attempt++) {
+                        rateLimitService.recordRegistrationRequest(
+                                        request);
+                }
 
-        MockHttpServletRequest second = new MockHttpServletRequest();
+                ResponseStatusException exception = assertThrows(
+                                ResponseStatusException.class,
+                                () -> rateLimitService.recordRegistrationRequest(
+                                                request));
 
-        second.setRemoteAddr("203.0.113.11");
-
-        for (int attempt = 0; attempt < 5; attempt++) {
-            rateLimitService.recordRegistrationRequest(
-                    first);
+                assertEquals(
+                                429,
+                                exception.getStatusCode().value());
         }
 
-        assertDoesNotThrow(() -> rateLimitService.recordRegistrationRequest(
-                second));
-    }
+        @Test
+        void trustedProxyUsesClientIpHeader() {
 
-    @Test
-    void untrustedForwardedIpHeaderIsIgnored() {
+                AuthRateLimitService trustedService = new AuthRateLimitService(
+                                clock,
+                                "localhost");
 
-        MockHttpServletRequest request = new MockHttpServletRequest();
+                MockHttpServletRequest first = new MockHttpServletRequest();
 
-        request.setRemoteAddr("203.0.113.10");
+                first.setRemoteAddr("127.0.0.1");
 
-        request.addHeader(
-                "X-Real-IP",
-                "198.51.100.20");
+                first.addHeader(
+                                "X-Real-IP",
+                                "198.51.100.20");
 
-        for (int attempt = 0; attempt < 5; attempt++) {
-            rateLimitService.recordRegistrationRequest(
-                    request);
+                MockHttpServletRequest second = new MockHttpServletRequest();
+
+                second.setRemoteAddr("127.0.0.1");
+
+                second.addHeader(
+                                "X-Real-IP",
+                                "198.51.100.21");
+
+                for (int attempt = 0; attempt < 5; attempt++) {
+                        trustedService.recordRegistrationRequest(
+                                        first);
+                }
+
+                assertThrows(
+                                ResponseStatusException.class,
+                                () -> trustedService.recordRegistrationRequest(
+                                                first));
+
+                assertDoesNotThrow(() -> trustedService.recordRegistrationRequest(
+                                second));
         }
 
-        ResponseStatusException exception = assertThrows(
-                ResponseStatusException.class,
-                () -> rateLimitService
-                        .recordRegistrationRequest(request));
+        /*
+         * NEW TEST 1
+         *
+         * Twenty simultaneous requests for the same account
+         * must not bypass the five-attempt limit.
+         *
+         * ConcurrentHashMap.compute() should provide
+         * atomic updates for each email bucket.
+         */
+        @Test
+        void concurrentLoginRequestsAllowOnlyFiveAttempts()
+                        throws Exception {
 
-        assertEquals(
-                429,
-                exception.getStatusCode().value());
-    }
+                int totalRequests = 20;
 
-    @Test
-    void trustedProxyUsesClientIpHeader() {
+                ExecutorService executor = Executors.newFixedThreadPool(totalRequests);
 
-        AuthRateLimitService trustedService = new AuthRateLimitService(
-                clock,
-                "localhost");
+                CountDownLatch startSignal = new CountDownLatch(1);
 
-        MockHttpServletRequest first = new MockHttpServletRequest();
+                List<Future<Integer>> futures = new ArrayList<>();
 
-        first.setRemoteAddr("127.0.0.1");
+                try {
+                        for (int i = 0; i < totalRequests; i++) {
 
-        first.addHeader(
-                "X-Real-IP",
-                "198.51.100.20");
+                                futures.add(executor.submit(() -> {
 
-        MockHttpServletRequest second = new MockHttpServletRequest();
+                                        startSignal.await();
 
-        second.setRemoteAddr("127.0.0.1");
+                                        try {
+                                                rateLimitService.recordLoginAttempt(
+                                                                "concurrent@example.com");
 
-        second.addHeader(
-                "X-Real-IP",
-                "198.51.100.21");
+                                                return 200;
 
-        for (int attempt = 0; attempt < 5; attempt++) {
-            trustedService.recordRegistrationRequest(
-                    first);
+                                        } catch (ResponseStatusException exception) {
+                                                return exception.getStatusCode().value();
+                                        }
+                                }));
+                        }
+
+                        startSignal.countDown();
+
+                        int allowed = 0;
+                        int rejected = 0;
+
+                        for (Future<Integer> future : futures) {
+
+                                int status = future.get(15, TimeUnit.SECONDS);
+
+                                if (status == 200) {
+                                        allowed++;
+
+                                } else if (status == 429) {
+                                        rejected++;
+
+                                } else {
+                                        fail(
+                                                        "Unexpected status: " + status);
+                                }
+                        }
+
+                        assertEquals(
+                                        5,
+                                        allowed,
+                                        "Exactly five simultaneous attempts should be allowed");
+
+                        assertEquals(
+                                        15,
+                                        rejected,
+                                        "The remaining attempts must be rate-limited");
+
+                } finally {
+                        executor.shutdownNow();
+                }
         }
 
-        assertThrows(
-                ResponseStatusException.class,
-                () -> trustedService
-                        .recordRegistrationRequest(first));
+        /*
+         * NEW TEST 2
+         *
+         * Registration requests must become available
+         * again after the rate-limit window expires.
+         */
+        @Test
+        void registrationLimitExpiresAfterFifteenMinutes() {
 
-        assertDoesNotThrow(() -> trustedService.recordRegistrationRequest(
-                second));
-    }
+                MockHttpServletRequest request = new MockHttpServletRequest();
 
-    private static class MutableClock extends Clock {
+                request.setRemoteAddr("203.0.113.30");
 
-        private Instant instant = Instant.parse("2026-11-26T10:00:00Z");
+                for (int attempt = 0; attempt < 5; attempt++) {
+                        rateLimitService.recordRegistrationRequest(
+                                        request);
+                }
 
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
+                ResponseStatusException blocked = assertThrows(
+                                ResponseStatusException.class,
+                                () -> rateLimitService.recordRegistrationRequest(
+                                                request));
+
+                assertEquals(
+                                429,
+                                blocked.getStatusCode().value());
+
+                clock.advance(Duration.ofMinutes(15));
+
+                assertDoesNotThrow(() -> rateLimitService.recordRegistrationRequest(
+                                request));
         }
 
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return Clock.fixed(instant, zone);
+        /*
+         * NEW TEST 3
+         *
+         * A trusted proxy must not accept malformed
+         * X-Real-IP values as distinct client addresses.
+         *
+         * If the header is malformed, the limiter should
+         * use the immediate remote address instead.
+         *
+         * Different malformed headers must therefore
+         * share the same fallback rate-limit bucket.
+         *
+         * This test is intended to expose insufficient
+         * IP-address validation.
+         */
+        @Test
+        void malformedTrustedProxyIpHeadersCannotBypassLimit() {
+
+                AuthRateLimitService trustedService = new AuthRateLimitService(
+                                clock,
+                                "localhost");
+
+                MockHttpServletRequest first = new MockHttpServletRequest();
+
+                first.setRemoteAddr("127.0.0.1");
+
+                first.addHeader(
+                                "X-Real-IP",
+                                "999.999.999.999");
+
+                MockHttpServletRequest second = new MockHttpServletRequest();
+
+                second.setRemoteAddr("127.0.0.1");
+
+                second.addHeader(
+                                "X-Real-IP",
+                                "888.888.888.888");
+
+                for (int attempt = 0; attempt < 5; attempt++) {
+                        trustedService.recordRegistrationRequest(
+                                        first);
+                }
+
+                ResponseStatusException exception = assertThrows(
+                                ResponseStatusException.class,
+                                () -> trustedService.recordRegistrationRequest(
+                                                second),
+                                "Malformed client IP headers must not bypass the limit");
+
+                assertEquals(
+                                429,
+                                exception.getStatusCode().value());
         }
 
-        @Override
-        public Instant instant() {
-            return instant;
-        }
+        /*
+         * Test clock.
+         *
+         * Allows time-window tests to advance time
+         * without sleeping or introducing delays.
+         */
+        private static class MutableClock extends Clock {
 
-        void advance(Duration duration) {
-            instant = instant.plus(duration);
+                private Instant instant = Instant.parse("2026-11-26T10:00:00Z");
+
+                @Override
+                public ZoneId getZone() {
+                        return ZoneOffset.UTC;
+                }
+
+                @Override
+                public Clock withZone(ZoneId zone) {
+                        return Clock.fixed(instant, zone);
+                }
+
+                @Override
+                public Instant instant() {
+                        return instant;
+                }
+
+                void advance(Duration duration) {
+                        instant = instant.plus(duration);
+                }
         }
-    }
 }

@@ -85,6 +85,9 @@ export interface StudentAttemptResponse {
   startedAt: string
   deadlineAt: string
 
+  // Absolute deadline supplied by Spring Boot.
+  deadlineAtEpochMillis: number
+
   status: StudentAttemptStatus
 
   questions: StudentAttemptQuestion[]
@@ -93,7 +96,7 @@ export interface StudentAttemptResponse {
   adaptiveQuestionCount: number | null
 }
 
-// NEW: Student attempt tracking summary
+// Student attempt tracking summary
 
 export interface StudentAttemptSummary {
   attemptId: number
@@ -148,6 +151,60 @@ export interface StudentAttemptResult {
   message: string
 }
 
+/*
+ * Normalize the examination deadline.
+ *
+ * Spring Boot sends:
+ *
+ * deadlineAt:
+ *   "2026-11-28T01:30:00"
+ *
+ * deadlineAtEpochMillis:
+ *   1795809600000
+ *
+ * The first value has no timezone information.
+ * The second value represents an absolute instant.
+ *
+ * Convert the epoch value to ISO 8601 UTC so existing
+ * StudentExamPage countdown logic can safely use:
+ *
+ * new Date(attempt.deadlineAt)
+ *
+ * This works independently of the browser timezone.
+ */
+function normalizeAttemptDeadline(
+  attempt: StudentAttemptResponse,
+): StudentAttemptResponse {
+  const epochMillis =
+    attempt.deadlineAtEpochMillis
+
+  if (
+    !Number.isSafeInteger(epochMillis) ||
+    epochMillis <= 0
+  ) {
+    throw new Error(
+      'The examination server did not provide a valid absolute deadline.',
+    )
+  }
+
+  const absoluteDeadline = new Date(epochMillis)
+
+  if (
+    Number.isNaN(absoluteDeadline.getTime())
+  ) {
+    throw new Error(
+      'The examination deadline could not be parsed.',
+    )
+  }
+
+  return {
+    ...attempt,
+
+    // UTC timestamp with a trailing Z.
+    deadlineAt: absoluteDeadline.toISOString(),
+  }
+}
+
 // Student examination API
 
 const studentExamService = {
@@ -163,7 +220,7 @@ const studentExamService = {
     return response.data
   },
 
-  // NEW: Retrieve all attempts belonging to
+  // Retrieve all attempts belonging to
   // the currently authenticated student.
   async getMyAttempts():
     Promise<StudentAttemptSummary[]> {
@@ -175,7 +232,12 @@ const studentExamService = {
     return response.data
   },
 
-  // Start or resume an examination.
+  /*
+   * Start or resume an examination.
+   *
+   * Normalize the deadline before React receives
+   * the attempt data.
+   */
   async startAttempt(
     examId: number,
   ): Promise<StudentAttemptResponse> {
@@ -184,10 +246,17 @@ const studentExamService = {
       StudentAttemptResponse
     >(`/student/exams/${examId}/attempts`)
 
-    return response.data
+    return normalizeAttemptDeadline(
+      response.data,
+    )
   },
 
-  // Retrieve one examination attempt.
+  /*
+   * Retrieve one examination attempt.
+   *
+   * The same normalization applies when an
+   * examination is resumed or its page is refreshed.
+   */
   async getAttempt(
     attemptId: number,
   ): Promise<StudentAttemptResponse> {
@@ -196,7 +265,9 @@ const studentExamService = {
       StudentAttemptResponse
     >(`/student/attempts/${attemptId}`)
 
-    return response.data
+    return normalizeAttemptDeadline(
+      response.data,
+    )
   },
 
   // Retrieve the result of one completed attempt.

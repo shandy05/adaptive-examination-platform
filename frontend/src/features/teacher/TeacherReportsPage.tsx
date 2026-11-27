@@ -20,6 +20,7 @@ import api from '../../services/api'
 import type { ExamResponse } from '../../types/exam'
 
 export type ReportMode = 'results' | 'analytics'
+
 type DataRow = Record<string, unknown>
 
 interface ReportData {
@@ -38,7 +39,7 @@ interface Props {
 
 function asRecord(value: unknown): DataRow {
     if (
-        value &&
+        value !== null &&
         typeof value === 'object' &&
         !Array.isArray(value)
     ) {
@@ -49,16 +50,16 @@ function asRecord(value: unknown): DataRow {
 }
 
 function asRows(value: unknown): DataRow[] {
-    if (!Array.isArray(value)) return []
+    if (!Array.isArray(value)) {
+        return []
+    }
 
-    return value
-        .filter(
-            (item) =>
-                item !== null &&
-                typeof item === 'object' &&
-                !Array.isArray(item),
-        )
-        .map((item) => item as DataRow)
+    return value.filter(
+        (item): item is DataRow =>
+            item !== null &&
+            typeof item === 'object' &&
+            !Array.isArray(item),
+    )
 }
 
 function stringValue(
@@ -70,7 +71,7 @@ function stringValue(
 
         if (
             typeof value === 'string' &&
-            value.trim()
+            value.trim().length > 0
         ) {
             return value
         }
@@ -106,28 +107,93 @@ function formatNumber(
         : value.toFixed(digits)
 }
 
+interface ResultDisplay {
+    label: string
+    className: string
+    completed: boolean
+}
+
+function getResultDisplay(
+    student: DataRow,
+): ResultDisplay {
+    const status = stringValue(
+        student,
+        'status',
+    ).toUpperCase()
+
+    if (status === 'IN_PROGRESS') {
+        return {
+            label: 'IN PROGRESS',
+            className:
+                'bg-blue-50 text-blue-700',
+            completed: false,
+        }
+    }
+
+    if (status === 'EXPIRED') {
+        return {
+            label: 'EXPIRED',
+            className:
+                'bg-amber-50 text-amber-700',
+            completed: true,
+        }
+    }
+
+    if (status === 'SUBMITTED') {
+        if (student.passed === true) {
+            return {
+                label: 'PASSED',
+                className:
+                    'bg-emerald-50 text-emerald-700',
+                completed: true,
+            }
+        }
+
+        return {
+            label: 'FAILED',
+            className:
+                'bg-red-50 text-red-700',
+            completed: true,
+        }
+    }
+
+    return {
+        label: 'PENDING',
+        className:
+            'bg-slate-100 text-slate-600',
+        completed: false,
+    }
+}
+
 function TeacherReportsPage({ mode }: Props) {
     const { user, logout } = useAuth()
 
     const [mobileMenuOpen, setMobileMenuOpen] =
         useState(false)
 
-    const [exams, setExams] = useState<ExamResponse[]>([])
-    const [examsLoading, setExamsLoading] = useState(true)
-    const [examsError, setExamsError] = useState('')
+    const [exams, setExams] =
+        useState<ExamResponse[]>([])
+
+    const [examsLoading, setExamsLoading] =
+        useState(true)
+
+    const [examsError, setExamsError] =
+        useState('')
 
     const [selectedExamId, setSelectedExamId] =
         useState<number | null>(null)
 
-    const [report, setReport] = useState<ReportData | null>(
-        null,
-    )
+    const [report, setReport] =
+        useState<ReportData | null>(null)
 
-    const [refreshKey, setRefreshKey] = useState(0)
-    const [search, setSearch] = useState('')
+    const [refreshKey, setRefreshKey] =
+        useState(0)
+
+    const [search, setSearch] =
+        useState('')
 
     /*
-     * Fetch only the authenticated teacher's examinations.
+     * Load the authenticated teacher's exams.
      */
     useEffect(() => {
         let active = true
@@ -135,7 +201,9 @@ function TeacherReportsPage({ mode }: Props) {
         void teacherService
             .getMyExams()
             .then((data) => {
-                if (!active) return
+                if (!active) {
+                    return
+                }
 
                 setExams(data)
                 setExamsError('')
@@ -143,7 +211,9 @@ function TeacherReportsPage({ mode }: Props) {
                 setSelectedExamId((previous) => {
                     if (
                         previous !== null &&
-                        data.some((exam) => exam.id === previous)
+                        data.some(
+                            (exam) => exam.id === previous,
+                        )
                     ) {
                         return previous
                     }
@@ -159,7 +229,9 @@ function TeacherReportsPage({ mode }: Props) {
                 }
             })
             .finally(() => {
-                if (active) setExamsLoading(false)
+                if (active) {
+                    setExamsLoading(false)
+                }
             })
 
         return () => {
@@ -168,62 +240,84 @@ function TeacherReportsPage({ mode }: Props) {
     }, [])
 
     /*
-     * Fetch the appropriate report for the selected exam.
-     * API responses are handled asynchronously to avoid
-     * synchronous state updates inside effects.
+     * Load the report for the selected exam.
      */
     useEffect(() => {
-        if (selectedExamId === null) return
+        if (selectedExamId === null) {
+            return
+        }
 
         let active = true
 
-        const basePath =
-            `/analytics/exams/${selectedExamId}`
+        const examId = selectedExamId
 
-        const loadReport = async (): Promise<ReportData> => {
-            if (mode === 'results') {
-                const response = await api.get<unknown>(
-                    `${basePath}/students`,
-                )
+        const basePath =
+            `/analytics/exams/${examId}`
+
+        const loadReport =
+            async (): Promise<ReportData> => {
+                if (mode === 'results') {
+                    const response = await api.get<unknown>(
+                        `${basePath}/students`,
+                    )
+
+                    return {
+                        examId,
+                        mode,
+                        error: '',
+                        students: asRows(response.data),
+                        overview: {},
+                        questions: [],
+                        difficulty: [],
+                    }
+                }
+
+                const [
+                    overviewResponse,
+                    questionsResponse,
+                    difficultyResponse,
+                ] = await Promise.all([
+                    api.get<unknown>(
+                        `${basePath}/overview`,
+                    ),
+                    api.get<unknown>(
+                        `${basePath}/questions`,
+                    ),
+                    api.get<unknown>(
+                        `${basePath}/difficulty`,
+                    ),
+                ])
 
                 return {
-                    examId: selectedExamId,
+                    examId,
                     mode,
                     error: '',
-                    students: asRows(response.data),
-                    overview: {},
-                    questions: [],
-                    difficulty: [],
+                    students: [],
+                    overview: asRecord(
+                        overviewResponse.data,
+                    ),
+                    questions: asRows(
+                        questionsResponse.data,
+                    ),
+                    difficulty: asRows(
+                        difficultyResponse.data,
+                    ),
                 }
             }
 
-            const [overview, questions, difficulty] =
-                await Promise.all([
-                    api.get<unknown>(`${basePath}/overview`),
-                    api.get<unknown>(`${basePath}/questions`),
-                    api.get<unknown>(`${basePath}/difficulty`),
-                ])
-
-            return {
-                examId: selectedExamId,
-                mode,
-                error: '',
-                students: [],
-                overview: asRecord(overview.data),
-                questions: asRows(questions.data),
-                difficulty: asRows(difficulty.data),
-            }
-        }
-
         void loadReport()
             .then((data) => {
-                if (active) setReport(data)
+                if (active) {
+                    setReport(data)
+                }
             })
             .catch(() => {
-                if (!active) return
+                if (!active) {
+                    return
+                }
 
                 setReport({
-                    examId: selectedExamId,
+                    examId,
                     mode,
                     error:
                         'Unable to load this report. Verify examination access and try again.',
@@ -239,6 +333,9 @@ function TeacherReportsPage({ mode }: Props) {
         }
     }, [selectedExamId, mode, refreshKey])
 
+    /*
+     * Preserve teacher sidebar logout behavior.
+     */
     useEffect(() => {
         const handleLogout = () => logout()
 
@@ -266,25 +363,32 @@ function TeacherReportsPage({ mode }: Props) {
         currentReport === null
 
     const filteredStudents = useMemo(() => {
-        if (!currentReport) return []
+        if (!currentReport) {
+            return []
+        }
 
-        const query = search.trim().toLowerCase()
+        const query = search
+            .trim()
+            .toLowerCase()
 
-        return currentReport.students.filter((student) => {
-            const name = stringValue(
-                student,
-                'studentName',
-            )
-            const email = stringValue(
-                student,
-                'studentEmail',
-            )
+        return currentReport.students.filter(
+            (student) => {
+                const name = stringValue(
+                    student,
+                    'studentName',
+                )
 
-            return (
-                name.toLowerCase().includes(query) ||
-                email.toLowerCase().includes(query)
-            )
-        })
+                const email = stringValue(
+                    student,
+                    'studentEmail',
+                )
+
+                return (
+                    name.toLowerCase().includes(query) ||
+                    email.toLowerCase().includes(query)
+                )
+            },
+        )
     }, [currentReport, search])
 
     const selectedExam = exams.find(
@@ -298,55 +402,73 @@ function TeacherReportsPage({ mode }: Props) {
 
     const refresh = () => {
         setReport(null)
-        setRefreshKey((previous) => previous + 1)
+        setRefreshKey(
+            (previous) => previous + 1,
+        )
     }
 
-    const overview = currentReport?.overview ?? {}
+    const overview =
+        currentReport?.overview ?? {}
 
     const metrics = [
         {
             label: 'Assigned Students',
             value: formatNumber(
-                numberValue(overview, 'assignedStudents'),
+                numberValue(
+                    overview,
+                    'assignedStudents',
+                ),
             ),
         },
         {
             label: 'Total Attempts',
             value: formatNumber(
-                numberValue(overview, 'totalAttempts'),
+                numberValue(
+                    overview,
+                    'totalAttempts',
+                ),
             ),
         },
         {
             label: 'Average Score',
             value: formatNumber(
-                numberValue(overview, 'averageScore'),
+                numberValue(
+                    overview,
+                    'averageScore',
+                ),
                 2,
             ),
         },
         {
             label: 'Completion Rate',
             value: (() => {
-                const number = numberValue(
+                const value = numberValue(
                     overview,
                     'completionRate',
                 )
 
-                return number === null
+                return value === null
                     ? '—'
-                    : `${number.toFixed(1)}%`
+                    : `${value.toFixed(1)}%`
             })(),
         },
         {
             label: 'Highest Score',
             value: formatNumber(
-                numberValue(overview, 'highestScore'),
+                numberValue(
+                    overview,
+                    'highestScore',
+                ),
                 2,
             ),
         },
         {
             label: 'Lowest Score',
             value: formatNumber(
-                numberValue(overview, 'lowestScore'),
+                numberValue(
+                    overview,
+                    'lowestScore',
+                ),
                 2,
             ),
         },
@@ -363,7 +485,9 @@ function TeacherReportsPage({ mode }: Props) {
                     <button
                         type="button"
                         aria-label="Close navigation"
-                        onClick={() => setMobileMenuOpen(false)}
+                        onClick={() =>
+                            setMobileMenuOpen(false)
+                        }
                         className="absolute inset-0 bg-slate-950/40"
                     />
 
@@ -371,14 +495,18 @@ function TeacherReportsPage({ mode }: Props) {
                         <button
                             type="button"
                             aria-label="Close menu"
-                            onClick={() => setMobileMenuOpen(false)}
+                            onClick={() =>
+                                setMobileMenuOpen(false)
+                            }
                             className="absolute right-3 top-3 z-10 rounded-lg p-2 text-slate-500"
                         >
                             <X size={19} />
                         </button>
 
                         <TeacherSidebar
-                            onClose={() => setMobileMenuOpen(false)}
+                            onClose={() =>
+                                setMobileMenuOpen(false)
+                            }
                         />
                     </div>
                 </div>
@@ -390,7 +518,9 @@ function TeacherReportsPage({ mode }: Props) {
                         <button
                             type="button"
                             aria-label="Open navigation"
-                            onClick={() => setMobileMenuOpen(true)}
+                            onClick={() =>
+                                setMobileMenuOpen(true)
+                            }
                             className="rounded-lg p-2 text-slate-600 lg:hidden"
                         >
                             <Menu size={22} />
@@ -400,6 +530,7 @@ function TeacherReportsPage({ mode }: Props) {
                             <h1 className="text-lg font-bold text-slate-900">
                                 {title}
                             </h1>
+
                             <p className="text-xs text-slate-500">
                                 Teacher Reporting Center
                             </p>
@@ -461,20 +592,31 @@ function TeacherReportsPage({ mode }: Props) {
                                 <select
                                     id="report-exam"
                                     value={selectedExamId ?? ''}
-                                    disabled={examsLoading || exams.length === 0}
+                                    disabled={
+                                        examsLoading ||
+                                        exams.length === 0
+                                    }
                                     onChange={(event) => {
-                                        setSelectedExamId(Number(event.target.value))
+                                        const value =
+                                            Number(event.target.value)
+
+                                        setSelectedExamId(value)
                                         setReport(null)
                                         setSearch('')
                                     }}
                                     className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 outline-none focus:border-blue-500"
                                 >
                                     {exams.length === 0 && (
-                                        <option value="">No examinations</option>
+                                        <option value="">
+                                            No examinations
+                                        </option>
                                     )}
 
                                     {exams.map((exam) => (
-                                        <option key={exam.id} value={exam.id}>
+                                        <option
+                                            key={exam.id}
+                                            value={exam.id}
+                                        >
                                             {exam.title} — {exam.status}
                                         </option>
                                     ))}
@@ -510,7 +652,10 @@ function TeacherReportsPage({ mode }: Props) {
                             role="status"
                             className="flex items-center justify-center gap-3 rounded-2xl bg-white p-12 text-sm text-slate-500"
                         >
-                            <Loader2 className="animate-spin" size={20} />
+                            <Loader2
+                                className="animate-spin"
+                                size={20}
+                            />
                             Loading examinations...
                         </div>
                     ) : examsError ? (
@@ -526,9 +671,11 @@ function TeacherReportsPage({ mode }: Props) {
                                 size={38}
                                 className="mx-auto text-slate-300"
                             />
+
                             <p className="mt-4 font-semibold text-slate-800">
                                 No examinations available
                             </p>
+
                             <p className="mt-2 text-sm text-slate-500">
                                 Create an examination to view reports.
                             </p>
@@ -538,7 +685,10 @@ function TeacherReportsPage({ mode }: Props) {
                             role="status"
                             className="flex items-center justify-center gap-3 rounded-2xl bg-white p-12 text-sm text-slate-500"
                         >
-                            <Loader2 className="animate-spin" size={20} />
+                            <Loader2
+                                className="animate-spin"
+                                size={20}
+                            />
                             Loading report...
                         </div>
                     ) : currentReport?.error ? (
@@ -555,17 +705,24 @@ function TeacherReportsPage({ mode }: Props) {
                                     <h3 className="font-bold text-slate-900">
                                         Student Performance
                                     </h3>
+
                                     <p className="mt-1 text-xs text-slate-500">
                                         {filteredStudents.length} student records
                                     </p>
                                 </div>
 
                                 <div className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2">
-                                    <Search size={17} className="text-slate-400" />
+                                    <Search
+                                        size={17}
+                                        className="text-slate-400"
+                                    />
+
                                     <input
                                         type="search"
                                         value={search}
-                                        onChange={(event) => setSearch(event.target.value)}
+                                        onChange={(event) =>
+                                            setSearch(event.target.value)
+                                        }
                                         placeholder="Search students"
                                         className="w-44 text-sm outline-none"
                                     />
@@ -574,100 +731,123 @@ function TeacherReportsPage({ mode }: Props) {
 
                             {filteredStudents.length === 0 ? (
                                 <div className="p-12 text-center text-sm text-slate-500">
-                                    No student results match this examination or search.
+                                    No student results match this
+                                    examination or search.
                                 </div>
                             ) : (
                                 <div className="overflow-x-auto">
                                     <table className="w-full min-w-[800px] text-left">
                                         <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                                             <tr>
-                                                <th className="px-5 py-4">Student</th>
-                                                <th className="px-5 py-4">Attempt</th>
-                                                <th className="px-5 py-4">Status</th>
-                                                <th className="px-5 py-4">Score</th>
-                                                <th className="px-5 py-4">Percentage</th>
-                                                <th className="px-5 py-4">Result</th>
+                                                <th className="px-5 py-4">
+                                                    Student
+                                                </th>
+                                                <th className="px-5 py-4">
+                                                    Attempt
+                                                </th>
+                                                <th className="px-5 py-4">
+                                                    Status
+                                                </th>
+                                                <th className="px-5 py-4">
+                                                    Score
+                                                </th>
+                                                <th className="px-5 py-4">
+                                                    Percentage
+                                                </th>
+                                                <th className="px-5 py-4">
+                                                    Result
+                                                </th>
                                             </tr>
                                         </thead>
 
                                         <tbody className="divide-y divide-slate-100">
-                                            {filteredStudents.map((student, index) => {
-                                                const score = numberValue(
-                                                    student,
-                                                    'score',
-                                                )
-                                                const totalMarks = numberValue(
-                                                    student,
-                                                    'totalMarks',
-                                                )
-                                                const percentage = numberValue(
-                                                    student,
-                                                    'percentage',
-                                                )
-                                                const passed = student.passed
-                                                const attemptId = numberValue(
-                                                    student,
-                                                    'attemptId',
-                                                )
+                                            {filteredStudents.map(
+                                                (student, index) => {
+                                                    const display =
+                                                        getResultDisplay(student)
 
-                                                return (
-                                                    <tr key={`${stringValue(student, 'studentId')}-${index}`}>
-                                                        <td className="px-5 py-4">
-                                                            <p className="text-sm font-semibold text-slate-800">
+                                                    const score = numberValue(
+                                                        student,
+                                                        'score',
+                                                    )
+
+                                                    const totalMarks = numberValue(
+                                                        student,
+                                                        'totalMarks',
+                                                    )
+
+                                                    const percentage = numberValue(
+                                                        student,
+                                                        'percentage',
+                                                    )
+
+                                                    const attemptId = numberValue(
+                                                        student,
+                                                        'attemptId',
+                                                    )
+
+                                                    const studentId = numberValue(
+                                                        student,
+                                                        'studentId',
+                                                    )
+
+                                                    return (
+                                                        <tr
+                                                            key={`${studentId ?? 'student'}-${attemptId ?? index}`}
+                                                        >
+                                                            <td className="px-5 py-4">
+                                                                <p className="text-sm font-semibold text-slate-800">
+                                                                    {stringValue(
+                                                                        student,
+                                                                        'studentName',
+                                                                    )}
+                                                                </p>
+
+                                                                <p className="mt-1 text-xs text-slate-500">
+                                                                    {stringValue(
+                                                                        student,
+                                                                        'studentEmail',
+                                                                    )}
+                                                                </p>
+                                                            </td>
+
+                                                            <td className="px-5 py-4 text-sm text-slate-600">
+                                                                {attemptId === null
+                                                                    ? '—'
+                                                                    : `#${attemptId}`}
+                                                            </td>
+
+                                                            <td className="px-5 py-4 text-sm text-slate-600">
                                                                 {stringValue(
                                                                     student,
-                                                                    'studentName',
+                                                                    'status',
                                                                 )}
-                                                            </p>
-                                                            <p className="mt-1 text-xs text-slate-500">
-                                                                {stringValue(
-                                                                    student,
-                                                                    'studentEmail',
-                                                                )}
-                                                            </p>
-                                                        </td>
+                                                            </td>
 
-                                                        <td className="px-5 py-4 text-sm text-slate-600">
-                                                            {attemptId === null
-                                                                ? '—'
-                                                                : `#${attemptId}`}
-                                                        </td>
+                                                            <td className="px-5 py-4 text-sm font-semibold text-slate-800">
+                                                                {display.completed
+                                                                    ? `${formatNumber(score, 2)} / ${formatNumber(totalMarks, 2)}`
+                                                                    : '—'}
+                                                            </td>
 
-                                                        <td className="px-5 py-4 text-sm text-slate-600">
-                                                            {stringValue(student, 'status')}
-                                                        </td>
+                                                            <td className="px-5 py-4 text-sm font-semibold text-blue-700">
+                                                                {display.completed &&
+                                                                    percentage !== null
+                                                                    ? `${percentage.toFixed(2)}%`
+                                                                    : '—'}
+                                                            </td>
 
-                                                        <td className="px-5 py-4 text-sm font-semibold text-slate-800">
-                                                            {formatNumber(score, 2)}
-                                                            {' / '}
-                                                            {formatNumber(totalMarks, 2)}
-                                                        </td>
-
-                                                        <td className="px-5 py-4 text-sm font-semibold text-blue-700">
-                                                            {percentage === null
-                                                                ? '—'
-                                                                : `${percentage.toFixed(2)}%`}
-                                                        </td>
-
-                                                        <td className="px-5 py-4">
-                                                            <span
-                                                                className={`rounded-full px-3 py-1 text-xs font-semibold ${passed === true
-                                                                        ? 'bg-emerald-50 text-emerald-700'
-                                                                        : passed === false
-                                                                            ? 'bg-red-50 text-red-700'
-                                                                            : 'bg-slate-100 text-slate-600'
-                                                                    }`}
-                                                            >
-                                                                {passed === true
-                                                                    ? 'PASSED'
-                                                                    : passed === false
-                                                                        ? 'FAILED'
-                                                                        : 'PENDING'}
-                                                            </span>
-                                                        </td>
-                                                    </tr>
-                                                )
-                                            })}
+                                                            <td className="px-5 py-4">
+                                                                <span
+                                                                    className={`rounded-full px-3 py-1 text-xs font-semibold ${display.className}`}
+                                                                >
+                                                                    {display.label}
+                                                                </span>
+                                                            </td>
+                                                        </tr>
+                                                    )
+                                                },
+                                            )}
                                         </tbody>
                                     </table>
                                 </div>
@@ -709,45 +889,52 @@ function TeacherReportsPage({ mode }: Props) {
                                         </p>
                                     )}
 
-                                    {currentReport?.difficulty.map((item, index) => {
-                                        const accuracy = numberValue(
-                                            item,
-                                            'accuracyPercentage',
-                                            'accuracyRate',
-                                            'accuracy',
-                                        )
+                                    {currentReport?.difficulty.map(
+                                        (item, index) => {
+                                            const accuracy = numberValue(
+                                                item,
+                                                'accuracyPercentage',
+                                                'accuracyRate',
+                                                'accuracy',
+                                            )
 
-                                        const width =
-                                            accuracy === null
-                                                ? 0
-                                                : Math.max(0, Math.min(100, accuracy))
+                                            const width =
+                                                accuracy === null
+                                                    ? 0
+                                                    : Math.max(
+                                                        0,
+                                                        Math.min(100, accuracy),
+                                                    )
 
-                                        return (
-                                            <div key={index}>
-                                                <div className="flex justify-between gap-3 text-sm">
-                                                    <span className="font-semibold text-slate-800">
-                                                        {stringValue(
-                                                            item,
-                                                            'difficulty',
-                                                        )}
-                                                    </span>
+                                            return (
+                                                <div key={index}>
+                                                    <div className="flex justify-between gap-3 text-sm">
+                                                        <span className="font-semibold text-slate-800">
+                                                            {stringValue(
+                                                                item,
+                                                                'difficulty',
+                                                            )}
+                                                        </span>
 
-                                                    <span className="text-slate-500">
-                                                        {accuracy === null
-                                                            ? 'No accuracy data'
-                                                            : `${accuracy.toFixed(2)}%`}
-                                                    </span>
+                                                        <span className="text-slate-500">
+                                                            {accuracy === null
+                                                                ? 'No accuracy data'
+                                                                : `${accuracy.toFixed(2)}%`}
+                                                        </span>
+                                                    </div>
+
+                                                    <div className="mt-2 h-3 overflow-hidden rounded-full bg-slate-100">
+                                                        <div
+                                                            className="h-full rounded-full bg-blue-600"
+                                                            style={{
+                                                                width: `${width}%`,
+                                                            }}
+                                                        />
+                                                    </div>
                                                 </div>
-
-                                                <div className="mt-2 h-3 overflow-hidden rounded-full bg-slate-100">
-                                                    <div
-                                                        className="h-full rounded-full bg-blue-600"
-                                                        style={{ width: `${width}%` }}
-                                                    />
-                                                </div>
-                                            </div>
-                                        )
-                                    })}
+                                            )
+                                        },
+                                    )}
                                 </div>
                             </section>
 
@@ -758,7 +945,8 @@ function TeacherReportsPage({ mode }: Props) {
                                     </h3>
 
                                     <p className="mt-2 text-sm text-slate-500">
-                                        Performance for individual examination questions.
+                                        Performance for individual
+                                        examination questions.
                                     </p>
                                 </div>
 
@@ -771,21 +959,30 @@ function TeacherReportsPage({ mode }: Props) {
                                         <table className="w-full min-w-[650px] text-left">
                                             <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                                                 <tr>
-                                                    <th className="px-5 py-4">Question</th>
-                                                    <th className="px-5 py-4">Difficulty</th>
-                                                    <th className="px-5 py-4">Accuracy</th>
+                                                    <th className="px-5 py-4">
+                                                        Question
+                                                    </th>
+
+                                                    <th className="px-5 py-4">
+                                                        Difficulty
+                                                    </th>
+
+                                                    <th className="px-5 py-4">
+                                                        Accuracy
+                                                    </th>
                                                 </tr>
                                             </thead>
 
                                             <tbody className="divide-y divide-slate-100">
                                                 {currentReport?.questions.map(
                                                     (question, index) => {
-                                                        const accuracy = numberValue(
-                                                            question,
-                                                            'accuracyPercentage',
-                                                            'accuracyRate',
-                                                            'accuracy',
-                                                        )
+                                                        const accuracy =
+                                                            numberValue(
+                                                                question,
+                                                                'accuracyPercentage',
+                                                                'accuracyRate',
+                                                                'accuracy',
+                                                            )
 
                                                         return (
                                                             <tr key={index}>

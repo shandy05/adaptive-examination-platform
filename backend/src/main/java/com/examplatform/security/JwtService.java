@@ -113,6 +113,20 @@ public class JwtService {
         return version;
     }
 
+    public Instant extractExpiration(String token) {
+
+        Date expiration = extractAllClaims(token)
+                .getExpiration();
+
+        if (expiration == null) {
+            throw new IllegalArgumentException(
+                    "JWT does not contain an expiration timestamp"
+            );
+        }
+
+        return expiration.toInstant();
+    }
+
     public boolean isTokenValid(
             String token,
             String username

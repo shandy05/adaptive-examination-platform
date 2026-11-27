@@ -15,44 +15,61 @@ import java.util.Arrays;
 @EnableWebSocketMessageBroker
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
-    private final WebSocketAuthInterceptor webSocketAuthInterceptor;
+        private final WebSocketAuthInterceptor webSocketAuthInterceptor;
 
-    @Value("${WS_ALLOWED_ORIGINS:http://localhost:5173}")
-    private String allowedOrigins = "http://localhost:5173";
+        private final WebSocketSessionValidationInterceptor webSocketSessionValidationInterceptor;
 
-    public WebSocketConfig(
-            WebSocketAuthInterceptor webSocketAuthInterceptor) {
+        private final WebSocketOutboundSecurityInterceptor webSocketOutboundSecurityInterceptor;
 
-        this.webSocketAuthInterceptor = webSocketAuthInterceptor;
-    }
+        @Value("${WS_ALLOWED_ORIGINS:http://localhost:5173}")
+        private String allowedOrigins = "http://localhost:5173";
 
-    @Override
-    public void configureMessageBroker(MessageBrokerRegistry config) {
+        public WebSocketConfig(
+                        WebSocketAuthInterceptor webSocketAuthInterceptor,
+                        WebSocketSessionValidationInterceptor webSocketSessionValidationInterceptor,
+                        WebSocketOutboundSecurityInterceptor webSocketOutboundSecurityInterceptor) {
+                this.webSocketAuthInterceptor = webSocketAuthInterceptor;
 
-        config.enableSimpleBroker("/topic", "/queue");
+                this.webSocketSessionValidationInterceptor = webSocketSessionValidationInterceptor;
 
-        config.setApplicationDestinationPrefixes("/app");
+                this.webSocketOutboundSecurityInterceptor = webSocketOutboundSecurityInterceptor;
+        }
 
-        config.setUserDestinationPrefix("/user");
-    }
+        @Override
+        public void configureMessageBroker(
+                        MessageBrokerRegistry config) {
+                config.enableSimpleBroker("/topic", "/queue");
 
-    @Override
-    public void registerStompEndpoints(StompEndpointRegistry registry) {
+                config.setApplicationDestinationPrefixes("/app");
 
-        String[] originPatterns = Arrays.stream(
-                allowedOrigins.split(","))
-                .map(String::trim)
-                .filter(origin -> !origin.isBlank())
-                .toArray(String[]::new);
+                config.setUserDestinationPrefix("/user");
+        }
 
-        registry.addEndpoint("/ws")
-                .setAllowedOriginPatterns(originPatterns);
-    }
+        @Override
+        public void registerStompEndpoints(
+                        StompEndpointRegistry registry) {
+                String[] originPatterns = Arrays.stream(
+                                allowedOrigins.split(","))
+                                .map(String::trim)
+                                .filter(origin -> !origin.isBlank())
+                                .toArray(String[]::new);
 
-    @Override
-    public void configureClientInboundChannel(
-            ChannelRegistration registration) {
+                registry.addEndpoint("/ws")
+                                .setAllowedOriginPatterns(originPatterns);
+        }
 
-        registration.interceptors(webSocketAuthInterceptor);
-    }
+        @Override
+        public void configureClientInboundChannel(
+                        ChannelRegistration registration) {
+                registration.interceptors(
+                                webSocketAuthInterceptor,
+                                webSocketSessionValidationInterceptor);
+        }
+
+        @Override
+        public void configureClientOutboundChannel(
+                        ChannelRegistration registration) {
+                registration.interceptors(
+                                webSocketOutboundSecurityInterceptor);
+        }
 }

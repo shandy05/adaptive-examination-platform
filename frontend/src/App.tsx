@@ -20,7 +20,11 @@ const RegisterPage = lazy(
   () => import('./features/auth/RegisterPage')
 )
 
-// Admin pages
+// Admin layout and pages
+const AdminLayout = lazy(
+  () => import('./features/admin/AdminLayout')
+)
+
 const AdminDashboard = lazy(
   () => import('./features/admin/AdminDashboard')
 )
@@ -31,6 +35,14 @@ const ExamManagement = lazy(
 
 const UserManagement = lazy(
   () => import('./features/admin/UserManagement')
+)
+
+const AdminSettings = lazy(
+  () => import('./features/admin/AdminSettings')
+)
+
+const AdminSecurity = lazy(
+  () => import('./features/admin/AdminSecurity')
 )
 
 // Teacher pages
@@ -165,18 +177,33 @@ function App() {
         >
           <Route
             path="/admin"
-            element={<AdminDashboard />}
-          />
+            element={<AdminLayout />}
+          >
+            <Route
+              index
+              element={<AdminDashboard />}
+            />
 
-          <Route
-            path="/admin/users"
-            element={<UserManagement />}
-          />
+            <Route
+              path="users"
+              element={<UserManagement />}
+            />
 
-          <Route
-            path="/admin/exams"
-            element={<ExamManagement />}
-          />
+            <Route
+              path="exams"
+              element={<ExamManagement />}
+            />
+
+            <Route
+              path="settings"
+              element={<AdminSettings />}
+            />
+
+            <Route
+              path="security"
+              element={<AdminSecurity />}
+            />
+          </Route>
         </Route>
 
         {/* Teacher Routes */}

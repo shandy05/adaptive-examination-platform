@@ -1,34 +1,90 @@
 
-import { useEffect, useMemo, useState } from 'react'
+import {
+    Fragment,
+    useEffect,
+    useMemo,
+    useState,
+} from 'react'
+
 import {
     ArrowLeft,
-    Search,
-    Users,
-    UserPlus,
-    ShieldCheck,
-    GraduationCap,
-    MoreHorizontal,
+    CheckCircle2,
     Filter,
+    GraduationCap,
+    LoaderCircle,
+    MoreHorizontal,
     RefreshCw,
+    Search,
+    ShieldCheck,
+    UserPlus,
+    Users,
 } from 'lucide-react'
+
 import { Link } from 'react-router-dom'
 
-import adminService from '../../services/adminService'
-import type { UserManagementResponse } from '../../types/admin'
+import { useAuth } from '../auth/AuthContext'
+
+import adminService, {
+    getUserManagementError,
+} from '../../services/adminService'
+
+import type {
+    UserManagementResponse,
+} from '../../types/admin'
 
 type UserRole = UserManagementResponse['role']
 type UserStatus = 'Active' | 'Inactive'
 
+const roleStyle: Record<UserRole, string> = {
+    ADMIN: 'bg-purple-50 text-purple-700',
+    TEACHER: 'bg-blue-50 text-blue-700',
+    STUDENT: 'bg-emerald-50 text-emerald-700',
+}
+
+function formatDate(value: string): string {
+    if (!value) return '—'
+
+    const date = new Date(value)
+
+    if (Number.isNaN(date.getTime())) {
+        return '—'
+    }
+
+    return date.toLocaleDateString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+    })
+}
+
 function UserManagement() {
-    const [users, setUsers] = useState<UserManagementResponse[]>([])
+    const { user: currentUser } = useAuth()
+
+    const [users, setUsers] = useState<
+        UserManagementResponse[]
+    >([])
+
     const [search, setSearch] = useState('')
     const [roleFilter, setRoleFilter] = useState('ALL')
     const [statusFilter, setStatusFilter] = useState('ALL')
+
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState('')
+    const [feedback, setFeedback] = useState('')
+
     const [refreshKey, setRefreshKey] = useState(0)
 
-    // Keep initial loading asynchronous and ignore superseded requests.
+    const [actionUserId, setActionUserId] = useState<
+        number | null
+    >(null)
+
+    const [selectedRole, setSelectedRole] =
+        useState<UserRole>('STUDENT')
+
+    const [busyUserId, setBusyUserId] = useState<
+        number | null
+    >(null)
+
     useEffect(() => {
         let active = true
 
@@ -40,12 +96,10 @@ function UserManagement() {
                 setUsers(response)
                 setError('')
             })
-            .catch(() => {
+            .catch((err: unknown) => {
                 if (!active) return
 
-                setError(
-                    'Unable to load users. Please check your connection and try again.',
-                )
+                setError(getUserManagementError(err))
             })
             .finally(() => {
                 if (active) {
@@ -58,52 +112,182 @@ function UserManagement() {
         }
     }, [refreshKey])
 
-    const handleRetry = () => {
-        setLoading(true)
-        setError('')
-        setRefreshKey((previous) => previous + 1)
-    }
-
     const filteredUsers = useMemo(() => {
+        const query = search.trim().toLowerCase()
+
         return users.filter((user) => {
             const matchesSearch =
-                user.fullName.toLowerCase().includes(search.toLowerCase()) ||
-                user.email.toLowerCase().includes(search.toLowerCase())
+                user.fullName.toLowerCase().includes(query) ||
+                user.email.toLowerCase().includes(query)
 
             const matchesRole =
-                roleFilter === 'ALL' || user.role === roleFilter
+                roleFilter === 'ALL' ||
+                user.role === roleFilter
 
-            const userStatus: UserStatus = user.enabled ? 'Active' : 'Inactive'
+            const status: UserStatus = user.enabled
+                ? 'Active'
+                : 'Inactive'
 
             const matchesStatus =
-                statusFilter === 'ALL' || userStatus === statusFilter
+                statusFilter === 'ALL' ||
+                statusFilter === status
 
-            return matchesSearch && matchesRole && matchesStatus
+            return (
+                matchesSearch &&
+                matchesRole &&
+                matchesStatus
+            )
         })
     }, [users, search, roleFilter, statusFilter])
 
-    const roleStyle: Record<UserRole, string> = {
-        ADMIN: 'bg-purple-50 text-purple-700',
-        TEACHER: 'bg-blue-50 text-blue-700',
-        STUDENT: 'bg-emerald-50 text-emerald-700',
+    const teacherCount = users.filter(
+        (user) => user.role === 'TEACHER'
+    ).length
+
+    const studentCount = users.filter(
+        (user) => user.role === 'STUDENT'
+    ).length
+
+    const handleRefresh = () => {
+        if (busyUserId !== null) return
+
+        setLoading(true)
+        setError('')
+        setFeedback('')
+        setActionUserId(null)
+
+        setRefreshKey((previous) => previous + 1)
     }
 
-    const formatDate = (date: string) => {
-        if (!date) {
-            return '—'
+    const handleToggleActions = (
+        user: UserManagementResponse
+    ) => {
+        if (busyUserId !== null) return
+
+        if (user.id === currentUser?.id) return
+
+        if (actionUserId === user.id) {
+            setActionUserId(null)
+            return
         }
 
-        const parsedDate = new Date(date)
+        setActionUserId(user.id)
+        setSelectedRole(user.role)
+        setError('')
+        setFeedback('')
+    }
 
-        if (Number.isNaN(parsedDate.getTime())) {
-            return '—'
+    const replaceUser = (
+        updatedUser: UserManagementResponse
+    ) => {
+        setUsers((previous) =>
+            previous.map((existing) =>
+                existing.id === updatedUser.id
+                    ? updatedUser
+                    : existing
+            )
+        )
+    }
+
+    const handleRoleUpdate = async (
+        target: UserManagementResponse
+    ) => {
+        if (busyUserId !== null) return
+
+        if (target.id === currentUser?.id) return
+
+        if (selectedRole === target.role) {
+            setFeedback('The selected user already has this role.')
+            setActionUserId(null)
+            return
         }
 
-        return parsedDate.toLocaleDateString('en-IN', {
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric',
-        })
+        const confirmed = window.confirm(
+            `Change the role of ${target.fullName}?\n\n` +
+            `Current role: ${target.role}\n` +
+            `New role: ${selectedRole}\n\n` +
+            (
+                selectedRole === 'ADMIN'
+                    ? 'Warning: ADMIN grants platform-wide privileges.\n\n'
+                    : ''
+            ) +
+            'The new permissions take effect on subsequent API requests.'
+        )
+
+        if (!confirmed) return
+
+        setBusyUserId(target.id)
+        setError('')
+        setFeedback('')
+
+        try {
+            const updatedUser =
+                await adminService.updateUserRole(
+                    target.id,
+                    selectedRole
+                )
+
+            replaceUser(updatedUser)
+
+            setFeedback(
+                `${updatedUser.fullName}'s role was updated to ` +
+                `${updatedUser.role}.`
+            )
+
+            setActionUserId(null)
+        } catch (err) {
+            setError(getUserManagementError(err))
+        } finally {
+            setBusyUserId(null)
+        }
+    }
+
+    const handleStatusUpdate = async (
+        target: UserManagementResponse
+    ) => {
+        if (busyUserId !== null) return
+
+        if (target.id === currentUser?.id) return
+
+        const nextEnabled = !target.enabled
+        const action = nextEnabled ? 'enable' : 'disable'
+
+        const confirmed = window.confirm(
+            `Are you sure you want to ${action} ` +
+            `${target.fullName} (${target.email})?\n\n` +
+            (
+                nextEnabled
+                    ? 'The user will be allowed to authenticate again.'
+                    : 'The user will be blocked from logging in and from making authenticated API requests.'
+            )
+        )
+
+        if (!confirmed) return
+
+        setBusyUserId(target.id)
+        setError('')
+        setFeedback('')
+
+        try {
+            const updatedUser =
+                await adminService.updateUserStatus(
+                    target.id,
+                    nextEnabled
+                )
+
+            replaceUser(updatedUser)
+
+            setFeedback(
+                `${updatedUser.fullName}'s account has been ` +
+                `${updatedUser.enabled ? 'enabled' : 'disabled'}.`
+            )
+
+            setActionUserId(null)
+        } catch (err) {
+            setError(getUserManagementError(err))
+        } finally {
+            setBusyUserId(null)
+        }
     }
 
     return (
@@ -124,13 +308,14 @@ function UserManagement() {
                         </h1>
 
                         <p className="mt-2 text-sm text-slate-500">
-                            View and organize platform accounts.
+                            Manage platform accounts, roles, and access.
                         </p>
                     </div>
 
                     <button
+                        type="button"
                         disabled
-                        title="User creation will be connected to the backend later"
+                        title="User creation is not implemented yet"
                         className="flex cursor-not-allowed items-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white opacity-60"
                     >
                         <UserPlus size={18} />
@@ -139,12 +324,19 @@ function UserManagement() {
                 </div>
 
                 {error && (
-                    <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4">
-                        <p className="text-sm text-red-700">{error}</p>
+                    <div
+                        role="alert"
+                        className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4"
+                    >
+                        <p className="text-sm text-red-700">
+                            {error}
+                        </p>
 
                         <button
-                            onClick={handleRetry}
-                            className="flex items-center gap-2 rounded-lg border border-red-200 bg-white px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-100"
+                            type="button"
+                            onClick={handleRefresh}
+                            disabled={busyUserId !== null}
+                            className="flex items-center gap-2 rounded-lg border border-red-200 bg-white px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
                         >
                             <RefreshCw size={15} />
                             Retry
@@ -152,12 +344,28 @@ function UserManagement() {
                     </div>
                 )}
 
+                {feedback && (
+                    <div
+                        role="status"
+                        className="mb-6 flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-medium text-emerald-800"
+                    >
+                        <CheckCircle2 size={19} />
+                        {feedback}
+                    </div>
+                )}
+
                 <section className="mb-6 grid gap-4 sm:grid-cols-3">
                     <article className="rounded-2xl border border-slate-200 bg-white p-5">
                         <div className="flex items-center justify-between">
-                            <p className="text-sm text-slate-500">Total Users</p>
-                            <Users className="text-blue-600" size={21} />
+                            <p className="text-sm text-slate-500">
+                                Total Users
+                            </p>
+                            <Users
+                                className="text-blue-600"
+                                size={21}
+                            />
                         </div>
+
                         <p className="mt-3 text-3xl font-bold text-slate-900">
                             {loading ? '—' : users.length}
                         </p>
@@ -165,25 +373,33 @@ function UserManagement() {
 
                     <article className="rounded-2xl border border-slate-200 bg-white p-5">
                         <div className="flex items-center justify-between">
-                            <p className="text-sm text-slate-500">Teachers</p>
-                            <ShieldCheck className="text-purple-600" size={21} />
+                            <p className="text-sm text-slate-500">
+                                Teachers
+                            </p>
+                            <ShieldCheck
+                                className="text-purple-600"
+                                size={21}
+                            />
                         </div>
+
                         <p className="mt-3 text-3xl font-bold text-slate-900">
-                            {loading
-                                ? '—'
-                                : users.filter((user) => user.role === 'TEACHER').length}
+                            {loading ? '—' : teacherCount}
                         </p>
                     </article>
 
                     <article className="rounded-2xl border border-slate-200 bg-white p-5">
                         <div className="flex items-center justify-between">
-                            <p className="text-sm text-slate-500">Students</p>
-                            <GraduationCap className="text-emerald-600" size={21} />
+                            <p className="text-sm text-slate-500">
+                                Students
+                            </p>
+                            <GraduationCap
+                                className="text-emerald-600"
+                                size={21}
+                            />
                         </div>
+
                         <p className="mt-3 text-3xl font-bold text-slate-900">
-                            {loading
-                                ? '—'
-                                : users.filter((user) => user.role === 'STUDENT').length}
+                            {loading ? '—' : studentCount}
                         </p>
                     </article>
                 </section>
@@ -194,6 +410,7 @@ function UserManagement() {
                             <h2 className="font-bold text-slate-900">
                                 Platform Users
                             </h2>
+
                             <p className="mt-1 text-xs text-slate-500">
                                 {loading
                                     ? 'Loading users...'
@@ -203,21 +420,35 @@ function UserManagement() {
 
                         <div className="flex flex-col gap-3 sm:flex-row">
                             <div className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5">
-                                <Search size={17} className="text-slate-400" />
+                                <Search
+                                    size={17}
+                                    className="text-slate-400"
+                                />
+
                                 <input
                                     type="search"
+                                    aria-label="Search users"
                                     value={search}
-                                    onChange={(event) => setSearch(event.target.value)}
+                                    onChange={(event) =>
+                                        setSearch(event.target.value)
+                                    }
                                     placeholder="Search users..."
                                     className="w-full text-sm outline-none sm:w-48"
                                 />
                             </div>
 
                             <div className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5">
-                                <Filter size={17} className="text-slate-400" />
+                                <Filter
+                                    size={17}
+                                    className="text-slate-400"
+                                />
+
                                 <select
+                                    aria-label="Filter by role"
                                     value={roleFilter}
-                                    onChange={(event) => setRoleFilter(event.target.value)}
+                                    onChange={(event) =>
+                                        setRoleFilter(event.target.value)
+                                    }
                                     className="bg-transparent text-sm outline-none"
                                 >
                                     <option value="ALL">All roles</option>
@@ -228,14 +459,31 @@ function UserManagement() {
                             </div>
 
                             <select
+                                aria-label="Filter by status"
                                 value={statusFilter}
-                                onChange={(event) => setStatusFilter(event.target.value)}
+                                onChange={(event) =>
+                                    setStatusFilter(event.target.value)
+                                }
                                 className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none"
                             >
                                 <option value="ALL">All statuses</option>
                                 <option value="Active">Active</option>
                                 <option value="Inactive">Inactive</option>
                             </select>
+
+                            <button
+                                type="button"
+                                onClick={handleRefresh}
+                                disabled={loading || busyUserId !== null}
+                                title="Refresh users"
+                                aria-label="Refresh users"
+                                className="flex items-center justify-center rounded-xl border border-slate-200 px-3 py-2.5 text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                            >
+                                <RefreshCw
+                                    size={18}
+                                    className={loading ? 'animate-spin' : ''}
+                                />
+                            </button>
                         </div>
                     </div>
 
@@ -265,94 +513,274 @@ function UserManagement() {
 
                                 {!loading &&
                                     filteredUsers.map((user) => {
-                                        const status: UserStatus = user.enabled
-                                            ? 'Active'
-                                            : 'Inactive'
+                                        const isSelf =
+                                            user.id === currentUser?.id
+
+                                        const expanded =
+                                            actionUserId === user.id
+
+                                        const busy =
+                                            busyUserId === user.id
 
                                         return (
-                                            <tr key={user.id} className="hover:bg-slate-50">
-                                                <td className="px-5 py-4">
-                                                    <div className="flex items-center gap-3">
-                                                        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-50 font-bold text-blue-700">
-                                                            {user.fullName.charAt(0).toUpperCase()}
+                                            <Fragment key={user.id}>
+                                                <tr className="hover:bg-slate-50">
+                                                    <td className="px-5 py-4">
+                                                        <div className="flex items-center gap-3">
+                                                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-50 font-bold text-blue-700">
+                                                                {user.fullName
+                                                                    .charAt(0)
+                                                                    .toUpperCase()}
+                                                            </div>
+
+                                                            <div>
+                                                                <p className="text-sm font-semibold text-slate-800">
+                                                                    {user.fullName}
+                                                                    {isSelf && (
+                                                                        <span className="ml-2 text-xs font-normal text-blue-600">
+                                                                            (You)
+                                                                        </span>
+                                                                    )}
+                                                                </p>
+
+                                                                <p className="text-xs text-slate-500">
+                                                                    {user.email}
+                                                                </p>
+                                                            </div>
                                                         </div>
+                                                    </td>
 
-                                                        <div>
-                                                            <p className="text-sm font-semibold text-slate-800">
-                                                                {user.fullName}
-                                                            </p>
-                                                            <p className="text-xs text-slate-500">
-                                                                {user.email}
-                                                            </p>
-                                                        </div>
-                                                    </div>
-                                                </td>
+                                                    <td className="px-5 py-4">
+                                                        <span
+                                                            className={`rounded-full px-3 py-1 text-xs font-semibold ${roleStyle[user.role]}`}
+                                                        >
+                                                            {user.role}
+                                                        </span>
+                                                    </td>
 
-                                                <td className="px-5 py-4">
-                                                    <span
-                                                        className={`rounded-full px-3 py-1 text-xs font-semibold ${roleStyle[user.role]}`}
-                                                    >
-                                                        {user.role}
-                                                    </span>
-                                                </td>
+                                                    <td className="px-5 py-4">
+                                                        <span
+                                                            className={
+                                                                'rounded-full px-3 py-1 text-xs font-semibold ' +
+                                                                (
+                                                                    user.enabled
+                                                                        ? 'bg-emerald-50 text-emerald-700'
+                                                                        : 'bg-slate-100 text-slate-600'
+                                                                )
+                                                            }
+                                                        >
+                                                            {user.enabled
+                                                                ? 'Active'
+                                                                : 'Inactive'}
+                                                        </span>
+                                                    </td>
 
-                                                <td className="px-5 py-4">
-                                                    <span
-                                                        className={`rounded-full px-3 py-1 text-xs font-semibold ${status === 'Active'
-                                                            ? 'bg-emerald-50 text-emerald-700'
-                                                            : 'bg-slate-100 text-slate-600'
-                                                            }`}
-                                                    >
-                                                        {status}
-                                                    </span>
-                                                </td>
+                                                    <td className="px-5 py-4 text-sm text-slate-600">
+                                                        {formatDate(user.createdAt)}
+                                                    </td>
 
-                                                <td className="px-5 py-4 text-sm text-slate-600">
-                                                    {formatDate(user.createdAt)}
-                                                </td>
+                                                    <td className="px-5 py-4">
+                                                        <button
+                                                            type="button"
+                                                            disabled={
+                                                                isSelf ||
+                                                                busyUserId !== null
+                                                            }
+                                                            onClick={() =>
+                                                                handleToggleActions(user)
+                                                            }
+                                                            aria-label={
+                                                                `Manage ${user.fullName}`
+                                                            }
+                                                            aria-expanded={expanded}
+                                                            title={
+                                                                isSelf
+                                                                    ? 'You cannot change your own role or status'
+                                                                    : 'Manage user'
+                                                            }
+                                                            className="rounded-lg p-2 text-slate-600 hover:bg-blue-50 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
+                                                        >
+                                                            {busy ? (
+                                                                <LoaderCircle
+                                                                    size={19}
+                                                                    className="animate-spin"
+                                                                />
+                                                            ) : (
+                                                                <MoreHorizontal size={19} />
+                                                            )}
+                                                        </button>
+                                                    </td>
+                                                </tr>
 
-                                                <td className="px-5 py-4">
-                                                    <button
-                                                        disabled
-                                                        title="User actions are not implemented yet"
-                                                        className="cursor-not-allowed rounded-lg p-2 text-slate-400 opacity-50"
-                                                    >
-                                                        <MoreHorizontal size={19} />
-                                                    </button>
-                                                </td>
-                                            </tr>
+                                                {expanded && !isSelf && (
+                                                    <tr className="bg-blue-50/40">
+                                                        <td
+                                                            colSpan={5}
+                                                            className="px-5 py-5"
+                                                        >
+                                                            <div className="rounded-xl border border-blue-100 bg-white p-5">
+                                                                <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+                                                                    <div>
+                                                                        <h3 className="font-semibold text-slate-900">
+                                                                            Manage {user.fullName}
+                                                                        </h3>
+
+                                                                        <p className="mt-1 text-xs text-slate-500">
+                                                                            User ID: {user.id}
+                                                                        </p>
+                                                                    </div>
+
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={
+                                                                            busyUserId !== null
+                                                                        }
+                                                                        onClick={() =>
+                                                                            setActionUserId(null)
+                                                                        }
+                                                                        className="text-sm font-medium text-slate-500 hover:text-slate-900 disabled:opacity-50"
+                                                                    >
+                                                                        Close
+                                                                    </button>
+                                                                </div>
+
+                                                                <div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
+                                                                    <div className="space-y-2">
+                                                                        <label
+                                                                            htmlFor={`role-${user.id}`}
+                                                                            className="block text-sm font-semibold text-slate-700"
+                                                                        >
+                                                                            Account Role
+                                                                        </label>
+
+                                                                        <div className="flex flex-wrap items-center gap-3">
+                                                                            <select
+                                                                                id={`role-${user.id}`}
+                                                                                value={selectedRole}
+                                                                                disabled={
+                                                                                    busyUserId !== null
+                                                                                }
+                                                                                onChange={(event) =>
+                                                                                    setSelectedRole(
+                                                                                        event.target.value as UserRole
+                                                                                    )
+                                                                                }
+                                                                                className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-blue-500"
+                                                                            >
+                                                                                <option value="STUDENT">
+                                                                                    Student
+                                                                                </option>
+
+                                                                                <option value="TEACHER">
+                                                                                    Teacher
+                                                                                </option>
+
+                                                                                <option value="ADMIN">
+                                                                                    Admin
+                                                                                </option>
+                                                                            </select>
+
+                                                                            <button
+                                                                                type="button"
+                                                                                disabled={
+                                                                                    busyUserId !== null ||
+                                                                                    selectedRole === user.role
+                                                                                }
+                                                                                onClick={() =>
+                                                                                    void handleRoleUpdate(user)
+                                                                                }
+                                                                                className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                                                                            >
+                                                                                {busy
+                                                                                    ? 'Saving...'
+                                                                                    : 'Save Role'}
+                                                                            </button>
+                                                                        </div>
+
+                                                                        <p className="text-xs text-slate-500">
+                                                                            Role changes update backend
+                                                                            permissions immediately.
+                                                                        </p>
+                                                                    </div>
+
+                                                                    <div className="space-y-2">
+                                                                        <p className="text-sm font-semibold text-slate-700">
+                                                                            Account Access
+                                                                        </p>
+
+                                                                        <button
+                                                                            type="button"
+                                                                            disabled={
+                                                                                busyUserId !== null
+                                                                            }
+                                                                            onClick={() =>
+                                                                                void handleStatusUpdate(user)
+                                                                            }
+                                                                            className={
+                                                                                'rounded-lg border px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 ' +
+                                                                                (
+                                                                                    user.enabled
+                                                                                        ? 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+                                                                                        : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                                                                )
+                                                                            }
+                                                                        >
+                                                                            {busy
+                                                                                ? 'Updating...'
+                                                                                : user.enabled
+                                                                                    ? 'Disable Account'
+                                                                                    : 'Enable Account'}
+                                                                        </button>
+
+                                                                        <p className="text-xs text-slate-500">
+                                                                            Disabled users cannot
+                                                                            authenticate.
+                                                                        </p>
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                )}
+                                            </Fragment>
                                         )
                                     })}
 
-                                {!loading && !error && filteredUsers.length === 0 && (
-                                    <tr>
-                                        <td
-                                            colSpan={5}
-                                            className="px-5 py-12 text-center text-sm text-slate-500"
-                                        >
-                                            No users match your search or filters.
-                                        </td>
-                                    </tr>
-                                )}
+                                {!loading &&
+                                    !error &&
+                                    filteredUsers.length === 0 && (
+                                        <tr>
+                                            <td
+                                                colSpan={5}
+                                                className="px-5 py-12 text-center text-sm text-slate-500"
+                                            >
+                                                No users match your search or filters.
+                                            </td>
+                                        </tr>
+                                    )}
 
-                                {!loading && error && users.length === 0 && (
-                                    <tr>
-                                        <td
-                                            colSpan={5}
-                                            className="px-5 py-12 text-center text-sm text-slate-500"
-                                        >
-                                            User records could not be displayed.
-                                        </td>
-                                    </tr>
-                                )}
+                                {!loading &&
+                                    error &&
+                                    users.length === 0 && (
+                                        <tr>
+                                            <td
+                                                colSpan={5}
+                                                className="px-5 py-12 text-center text-sm text-slate-500"
+                                            >
+                                                User records could not be displayed.
+                                            </td>
+                                        </tr>
+                                    )}
                             </tbody>
                         </table>
                     </div>
                 </section>
 
                 <p className="mt-4 text-xs text-slate-400">
-                    User records are fetched from the ExamSphere backend. User creation
-                    and management actions are not yet available.
+                    User roles and account status are managed through
+                    protected ExamSphere APIs. Your own administrator
+                    account cannot be modified here. User creation is
+                    not yet implemented.
                 </p>
             </div>
         </main>

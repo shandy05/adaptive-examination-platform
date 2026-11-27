@@ -19,6 +19,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Optional;
 
@@ -28,180 +29,233 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class JwtAuthenticationFilterAccountStatusTest {
 
-    private static final String EMAIL =
-            "role.student@example.com";
+        private static final String EMAIL = "role.student@example.com";
 
-    private static final String TOKEN =
-            "test-jwt-token";
+        private static final String TOKEN = "test-jwt-token";
 
-    @Mock
-    private JwtService jwtService;
+        private static final Long USER_ID = 2L;
 
-    @Mock
-    private UserRepository userRepository;
+        @Mock
+        private JwtService jwtService;
 
-    @Mock
-    private FilterChain filterChain;
+        @Mock
+        private UserRepository userRepository;
 
-    private JwtAuthenticationFilter filter;
+        @Mock
+        private FilterChain filterChain;
 
-    private MockHttpServletRequest request;
+        private JwtAuthenticationFilter filter;
 
-    private MockHttpServletResponse response;
+        private MockHttpServletRequest request;
 
-    private AppUser testUser;
+        private MockHttpServletResponse response;
 
-    @BeforeEach
-    void setUp() {
-        SecurityContextHolder.clearContext();
+        private AppUser testUser;
 
-        filter = new JwtAuthenticationFilter(
-                jwtService,
-                userRepository
-        );
+        @BeforeEach
+        void setUp() {
+                SecurityContextHolder.clearContext();
 
-        request = new MockHttpServletRequest(
-                "GET",
-                "/api/users/me"
-        );
+                filter = new JwtAuthenticationFilter(
+                                jwtService,
+                                userRepository);
 
-        request.addHeader(
-                "Authorization",
-                "Bearer " + TOKEN
-        );
+                request = new MockHttpServletRequest(
+                                "GET",
+                                "/api/users/me");
 
-        response = new MockHttpServletResponse();
+                request.addHeader(
+                                "Authorization",
+                                "Bearer " + TOKEN);
 
-        testUser = new AppUser();
-        testUser.setFullName("Role Test Student");
-        testUser.setEmail(EMAIL);
-        testUser.setRole(Role.STUDENT);
-        testUser.setEnabled(true);
-    }
+                response = new MockHttpServletResponse();
 
-    @AfterEach
-    void tearDown() {
-        SecurityContextHolder.clearContext();
-    }
+                testUser = new AppUser();
 
-    @Test
-    void disabledUserCannotAuthenticateWithExistingJwt()
-            throws Exception {
+                ReflectionTestUtils.setField(
+                                testUser,
+                                "id",
+                                USER_ID);
 
-        // The account is disabled after a token
-        // has already been issued.
-        testUser.setEnabled(false);
+                testUser.setFullName("Role Test Student");
+                testUser.setEmail(EMAIL);
+                testUser.setRole(Role.STUDENT);
+                testUser.setEnabled(true);
+        }
 
-        when(jwtService.extractUsername(TOKEN))
-                .thenReturn(EMAIL);
+        @AfterEach
+        void tearDown() {
+                SecurityContextHolder.clearContext();
+        }
 
-        when(userRepository.findByEmailIgnoreCase(EMAIL))
-                .thenReturn(Optional.of(testUser));
+        private void mockUserLookup() {
+                when(jwtService.extractUsername(TOKEN))
+                                .thenReturn(EMAIL);
 
-        filter.doFilter(
-                request,
-                response,
-                filterChain
-        );
+                when(userRepository.findByEmailIgnoreCase(EMAIL))
+                                .thenReturn(Optional.of(testUser));
+        }
 
-        assertNull(
-                SecurityContextHolder
-                        .getContext()
-                        .getAuthentication()
-        );
+        private void mockValidToken() {
+                when(jwtService.isTokenValid(TOKEN, EMAIL))
+                                .thenReturn(true);
+        }
 
-        // Disabled accounts are rejected before
-        // JWT validation can grant authentication.
-        verify(jwtService, never())
-                .isTokenValid(anyString(), anyString());
+        @Test
+        void disabledUserCannotAuthenticateWithExistingJwt()
+                        throws Exception {
 
-        verify(filterChain).doFilter(
-                request,
-                response
-        );
-    }
+                testUser.setEnabled(false);
 
-    @Test
-    void roleChangeUsesCurrentDatabaseRole()
-            throws Exception {
+                mockUserLookup();
 
-        // The token may have been issued when the
-        // user was a STUDENT. The database now says
-        // TEACHER, so current permissions must win.
-        testUser.setRole(Role.TEACHER);
+                filter.doFilter(
+                                request,
+                                response,
+                                filterChain);
 
-        when(jwtService.extractUsername(TOKEN))
-                .thenReturn(EMAIL);
+                assertNull(
+                                SecurityContextHolder
+                                                .getContext()
+                                                .getAuthentication());
 
-        when(userRepository.findByEmailIgnoreCase(EMAIL))
-                .thenReturn(Optional.of(testUser));
+                verify(jwtService, never())
+                                .isTokenValid(anyString(), anyString());
 
-        when(jwtService.isTokenValid(TOKEN, EMAIL))
-                .thenReturn(true);
+                verify(jwtService, never())
+                                .extractUserId(anyString());
 
-        filter.doFilter(
-                request,
-                response,
-                filterChain
-        );
+                verify(filterChain).doFilter(
+                                request,
+                                response);
+        }
 
-        Authentication authentication =
-                SecurityContextHolder
-                        .getContext()
-                        .getAuthentication();
+        @Test
+        void roleChangeUsesCurrentDatabaseRole()
+                        throws Exception {
 
-        assertNotNull(authentication);
+                testUser.setRole(Role.TEACHER);
 
-        assertTrue(
-                authentication.getAuthorities()
-                        .stream()
-                        .anyMatch(authority ->
-                                authority.getAuthority()
-                                        .equals("ROLE_TEACHER"))
-        );
+                mockUserLookup();
+                mockValidToken();
 
-        assertFalse(
-                authentication.getAuthorities()
-                        .stream()
-                        .anyMatch(authority ->
-                                authority.getAuthority()
-                                        .equals("ROLE_STUDENT"))
-        );
+                when(jwtService.extractUserId(TOKEN))
+                                .thenReturn(USER_ID);
 
-        verify(filterChain).doFilter(
-                request,
-                response
-        );
-    }
+                filter.doFilter(
+                                request,
+                                response,
+                                filterChain);
 
-    @Test
-    void deletedUserCannotAuthenticateWithExistingJwt()
-            throws Exception {
+                Authentication authentication = SecurityContextHolder
+                                .getContext()
+                                .getAuthentication();
 
-        when(jwtService.extractUsername(TOKEN))
-                .thenReturn(EMAIL);
+                assertNotNull(authentication);
 
-        when(userRepository.findByEmailIgnoreCase(EMAIL))
-                .thenReturn(Optional.empty());
+                assertTrue(
+                                authentication.getAuthorities()
+                                                .stream()
+                                                .anyMatch(authority -> authority.getAuthority()
+                                                                .equals("ROLE_TEACHER")));
 
-        filter.doFilter(
-                request,
-                response,
-                filterChain
-        );
+                assertFalse(
+                                authentication.getAuthorities()
+                                                .stream()
+                                                .anyMatch(authority -> authority.getAuthority()
+                                                                .equals("ROLE_STUDENT")));
 
-        assertNull(
-                SecurityContextHolder
-                        .getContext()
-                        .getAuthentication()
-        );
+                verify(filterChain).doFilter(
+                                request,
+                                response);
+        }
 
-        verify(jwtService, never())
-                .isTokenValid(anyString(), anyString());
+        @Test
+        void deletedUserCannotAuthenticateWithExistingJwt()
+                        throws Exception {
 
-        verify(filterChain).doFilter(
-                request,
-                response
-        );
-    }
+                when(jwtService.extractUsername(TOKEN))
+                                .thenReturn(EMAIL);
+
+                when(userRepository.findByEmailIgnoreCase(EMAIL))
+                                .thenReturn(Optional.empty());
+
+                filter.doFilter(
+                                request,
+                                response,
+                                filterChain);
+
+                assertNull(
+                                SecurityContextHolder
+                                                .getContext()
+                                                .getAuthentication());
+
+                verify(jwtService, never())
+                                .isTokenValid(anyString(), anyString());
+
+                verify(jwtService, never())
+                                .extractUserId(anyString());
+
+                verify(filterChain).doFilter(
+                                request,
+                                response);
+        }
+
+        @Test
+        void mismatchedUserIdCannotAuthenticate()
+                        throws Exception {
+
+                // Database user ID is 2.
+                // JWT claims user ID 999.
+                // Even with the same email, access is denied.
+                mockUserLookup();
+                mockValidToken();
+
+                when(jwtService.extractUserId(TOKEN))
+                                .thenReturn(999L);
+
+                filter.doFilter(
+                                request,
+                                response,
+                                filterChain);
+
+                assertNull(
+                                SecurityContextHolder
+                                                .getContext()
+                                                .getAuthentication());
+
+                verify(jwtService)
+                                .extractUserId(TOKEN);
+
+                verify(filterChain).doFilter(
+                                request,
+                                response);
+        }
+
+        @Test
+        void invalidUserIdClaimCannotAuthenticate()
+                        throws Exception {
+
+                mockUserLookup();
+                mockValidToken();
+
+                when(jwtService.extractUserId(TOKEN))
+                                .thenThrow(
+                                                new IllegalArgumentException(
+                                                                "JWT does not contain a valid user ID"));
+
+                filter.doFilter(
+                                request,
+                                response,
+                                filterChain);
+
+                assertNull(
+                                SecurityContextHolder
+                                                .getContext()
+                                                .getAuthentication());
+
+                verify(filterChain).doFilter(
+                                request,
+                                response);
+        }
 }

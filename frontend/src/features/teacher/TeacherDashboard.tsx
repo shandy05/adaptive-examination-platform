@@ -12,6 +12,7 @@ import {
     Clock,
     FileEdit,
     Menu,
+    Plus,
     Radio,
     RefreshCw,
 } from 'lucide-react'
@@ -92,6 +93,7 @@ function TeacherDashboard() {
     const [exams, setExams] = useState<ExamResponse[]>([])
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState('')
+
     const [mobileMenuOpen, setMobileMenuOpen] =
         useState(false)
 
@@ -164,7 +166,10 @@ function TeacherDashboard() {
             }
         }
 
-        window.addEventListener('keydown', handleEscape)
+        window.addEventListener(
+            'keydown',
+            handleEscape,
+        )
 
         return () => {
             window.removeEventListener(
@@ -174,6 +179,9 @@ function TeacherDashboard() {
         }
     }, [])
 
+    /*
+     * Refresh examination statistics and records.
+     */
     const handleRefresh = () => {
         setLoading(true)
         setError('')
@@ -181,6 +189,9 @@ function TeacherDashboard() {
         setRefreshKey((previous) => previous + 1)
     }
 
+    /*
+     * Calculate statistics from the backend response.
+     */
     const statistics = [
         {
             label: 'Total Examinations',
@@ -238,13 +249,17 @@ function TeacherDashboard() {
                     <button
                         type="button"
                         aria-label="Close navigation overlay"
-                        onClick={() => setMobileMenuOpen(false)}
+                        onClick={() =>
+                            setMobileMenuOpen(false)
+                        }
                         className="absolute inset-0 bg-slate-950/40"
                     />
 
                     <div className="relative z-10 h-full w-72 max-w-[85vw] bg-white shadow-xl">
                         <TeacherSidebar
-                            onClose={() => setMobileMenuOpen(false)}
+                            onClose={() =>
+                                setMobileMenuOpen(false)
+                            }
                         />
                     </div>
                 </div>
@@ -256,7 +271,9 @@ function TeacherDashboard() {
                     <div className="flex items-center gap-3">
                         <button
                             type="button"
-                            onClick={() => setMobileMenuOpen(true)}
+                            onClick={() =>
+                                setMobileMenuOpen(true)
+                            }
                             className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 lg:hidden"
                             aria-label="Open navigation"
                             aria-expanded={mobileMenuOpen}
@@ -293,7 +310,7 @@ function TeacherDashboard() {
                 </header>
 
                 <div className="mx-auto max-w-7xl p-4 sm:p-8">
-                    {/* Welcome */}
+                    {/* Welcome Section */}
                     <section className="mb-8 flex flex-wrap items-center justify-between gap-4">
                         <div>
                             <h1 className="text-2xl font-bold text-slate-900">
@@ -306,21 +323,36 @@ function TeacherDashboard() {
                             </p>
                         </div>
 
-                        <button
-                            type="button"
-                            onClick={handleRefresh}
-                            disabled={loading}
-                            className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                        >
-                            <RefreshCw
-                                size={16}
-                                className={loading ? 'animate-spin' : ''}
-                            />
-                            Refresh
-                        </button>
+                        {/* Create Examination and Refresh */}
+                        <div className="flex flex-wrap items-center gap-3">
+                            <Link
+                                to="/teacher/exams/create"
+                                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700"
+                            >
+                                <Plus size={17} />
+                                Create Examination
+                            </Link>
+
+                            <button
+                                type="button"
+                                onClick={handleRefresh}
+                                disabled={loading}
+                                className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                            >
+                                <RefreshCw
+                                    size={16}
+                                    className={
+                                        loading
+                                            ? 'animate-spin'
+                                            : ''
+                                    }
+                                />
+                                Refresh
+                            </button>
+                        </div>
                     </section>
 
-                    {/* Error */}
+                    {/* Error Message */}
                     {error && (
                         <div
                             role="alert"
@@ -374,7 +406,9 @@ function TeacherDashboard() {
                                         </div>
 
                                         <p className="mt-4 text-3xl font-bold text-slate-900">
-                                            {loading ? '—' : item.value}
+                                            {loading
+                                                ? '—'
+                                                : item.value}
                                         </p>
                                     </article>
                                 )
@@ -481,11 +515,11 @@ function TeacherDashboard() {
                                 </p>
 
                                 <Link
-                                    to="/teacher/exams"
+                                    to="/teacher/exams/create"
                                     className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-blue-600"
                                 >
-                                    Manage Examinations
-                                    <ArrowRight size={17} />
+                                    <Plus size={17} />
+                                    Create Examination
                                 </Link>
                             </div>
                         ) : (
@@ -496,12 +530,15 @@ function TeacherDashboard() {
                                             <th className="px-5 py-4">
                                                 Examination
                                             </th>
+
                                             <th className="px-5 py-4">
                                                 Duration
                                             </th>
+
                                             <th className="px-5 py-4">
                                                 Start Date
                                             </th>
+
                                             <th className="px-5 py-4">
                                                 Status
                                             </th>
@@ -509,43 +546,49 @@ function TeacherDashboard() {
                                     </thead>
 
                                     <tbody className="divide-y divide-slate-100">
-                                        {exams.slice(0, 5).map((exam) => (
-                                            <tr
-                                                key={exam.id}
-                                                className="hover:bg-slate-50"
-                                            >
-                                                <td className="px-5 py-4">
-                                                    <p className="text-sm font-semibold text-slate-800">
-                                                        {exam.title}
-                                                    </p>
+                                        {exams.slice(0, 5).map(
+                                            (exam) => (
+                                                <tr
+                                                    key={exam.id}
+                                                    className="hover:bg-slate-50"
+                                                >
+                                                    <td className="px-5 py-4">
+                                                        <p className="text-sm font-semibold text-slate-800">
+                                                            {exam.title}
+                                                        </p>
 
-                                                    <p className="mt-1 text-xs text-slate-500">
-                                                        {exam.subject}
-                                                    </p>
-                                                </td>
+                                                        <p className="mt-1 text-xs text-slate-500">
+                                                            {exam.subject}
+                                                        </p>
+                                                    </td>
 
-                                                <td className="px-5 py-4 text-sm text-slate-600">
-                                                    <span className="flex items-center gap-2">
-                                                        <Clock size={15} />
-                                                        {exam.durationMinutes} min
-                                                    </span>
-                                                </td>
+                                                    <td className="px-5 py-4 text-sm text-slate-600">
+                                                        <span className="flex items-center gap-2">
+                                                            <Clock size={15} />
+                                                            {exam.durationMinutes} min
+                                                        </span>
+                                                    </td>
 
-                                                <td className="px-5 py-4 text-sm text-slate-600">
-                                                    {formatDate(exam.startTime)}
-                                                </td>
+                                                    <td className="px-5 py-4 text-sm text-slate-600">
+                                                        {formatDate(
+                                                            exam.startTime,
+                                                        )}
+                                                    </td>
 
-                                                <td className="px-5 py-4">
-                                                    <span
-                                                        className={`rounded-full px-3 py-1 text-xs font-semibold ${statusStyles[exam.status] ??
-                                                            'bg-slate-100 text-slate-700'
-                                                            }`}
-                                                    >
-                                                        {exam.status}
-                                                    </span>
-                                                </td>
-                                            </tr>
-                                        ))}
+                                                    <td className="px-5 py-4">
+                                                        <span
+                                                            className={`rounded-full px-3 py-1 text-xs font-semibold ${statusStyles[
+                                                                exam.status
+                                                                ] ??
+                                                                'bg-slate-100 text-slate-700'
+                                                                }`}
+                                                        >
+                                                            {exam.status}
+                                                        </span>
+                                                    </td>
+                                                </tr>
+                                            ),
+                                        )}
                                     </tbody>
                                 </table>
                             </div>

@@ -60,30 +60,39 @@ export interface ExamMonitoringOptions {
     ) => void
 }
 
-const API_BASE_URL =
-    import.meta.env.VITE_API_BASE_URL ||
-    'http://localhost:8080/api'
-
+/*
+ * Connect to the same origin as the frontend.
+ *
+ * Development:
+ * ws://localhost:5173/ws
+ *
+ * Vite proxies /ws to:
+ * http://127.0.0.1:8081
+ *
+ * Production:
+ * The reverse proxy must forward /ws
+ * to the Spring Boot WebSocket endpoint.
+ *
+ * VITE_WS_URL can override this when needed.
+ */
 function getWebSocketUrl(): string {
+    const configuredUrl =
+        import.meta.env.VITE_WS_URL?.trim()
 
     const url = new URL(
-        API_BASE_URL,
+        configuredUrl || '/ws',
         window.location.origin,
     )
 
-    // Remove the REST API suffix while preserving
-    // any optional reverse-proxy base path.
-    url.pathname =
-        url.pathname
-            .replace(/\/api\/?$/, '')
-            .replace(/\/$/, '') + '/ws'
+    if (
+        url.protocol === 'https:' ||
+        url.protocol === 'wss:'
+    ) {
+        url.protocol = 'wss:'
+    } else {
+        url.protocol = 'ws:'
+    }
 
-    // Match the WebSocket security protocol
-    // to the HTTP protocol.
-    url.protocol =
-        url.protocol === 'https:' ? 'wss:' : 'ws:'
-
-    url.search = ''
     url.hash = ''
 
     return url.toString()
@@ -101,7 +110,10 @@ export function connectToExamMonitoring({
     onError,
 }: ExamMonitoringOptions): () => void {
 
-    if (!Number.isInteger(examId) || examId <= 0) {
+    if (
+        !Number.isInteger(examId) ||
+        examId <= 0
+    ) {
         throw new Error(
             'A valid examination ID is required',
         )
@@ -118,6 +130,16 @@ export function connectToExamMonitoring({
     }
 
     let stopped = false
+
+    if (import.meta.env.DEV) {
+        console.info(
+            '[ExamSphere Monitoring] Connecting',
+            {
+                examId,
+                url: WEBSOCKET_URL,
+            },
+        )
+    }
 
     const handleMessage = <T>(
         message: IMessage,
@@ -152,7 +174,6 @@ export function connectToExamMonitoring({
                 return
             }
 
-            // Examination lifecycle notifications
             client.subscribe(
                 `/topic/exams/${examId}`,
                 (message) => {
@@ -163,7 +184,6 @@ export function connectToExamMonitoring({
                 },
             )
 
-            // Student submission notifications
             client.subscribe(
                 `/topic/exams/${examId}/submissions`,
                 (message) => {
@@ -174,7 +194,6 @@ export function connectToExamMonitoring({
                 },
             )
 
-            // Student answer progress notifications
             if (onProgress) {
                 client.subscribe(
                     `/topic/exams/${examId}/progress`,
@@ -187,6 +206,15 @@ export function connectToExamMonitoring({
                 )
             }
 
+            if (import.meta.env.DEV) {
+                console.info(
+                    '[ExamSphere Monitoring] STOMP connected',
+                    {
+                        examId,
+                    },
+                )
+            }
+
             onConnectionChange?.(true)
         },
 
@@ -195,24 +223,53 @@ export function connectToExamMonitoring({
                 return
             }
 
-            onError?.(
+            const message =
                 frame.headers.message ||
-                'WebSocket authentication or subscription error',
+                'WebSocket authentication or subscription error'
+
+            console.error(
+                '[ExamSphere Monitoring] STOMP error:',
+                message,
+            )
+
+            onError?.(message)
+        },
+
+        onWebSocketError: (event) => {
+            if (stopped) {
+                return
+            }
+
+            console.error(
+                '[ExamSphere Monitoring] WebSocket error:',
+                {
+                    url: WEBSOCKET_URL,
+                    event,
+                },
+            )
+
+            onError?.(
+                'Unable to connect to the monitoring server',
             )
         },
 
-        onWebSocketError: () => {
-            if (!stopped) {
-                onError?.(
-                    'Unable to connect to the monitoring server',
+        onWebSocketClose: (event) => {
+            if (stopped) {
+                return
+            }
+
+            if (import.meta.env.DEV) {
+                console.warn(
+                    '[ExamSphere Monitoring] WebSocket closed',
+                    {
+                        code: event.code,
+                        reason: event.reason,
+                        wasClean: event.wasClean,
+                    },
                 )
             }
-        },
 
-        onWebSocketClose: () => {
-            if (!stopped) {
-                onConnectionChange?.(false)
-            }
+            onConnectionChange?.(false)
         },
 
         onDisconnect: () => {

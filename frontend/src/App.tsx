@@ -54,6 +54,10 @@ const TeacherExaminations = lazy(
   () => import('./features/teacher/TeacherExaminations')
 )
 
+const CreateExamPage = lazy(
+  () => import('./features/teacher/CreateExamPage')
+)
+
 const TeacherQuestionBank = lazy(
   () => import('./features/teacher/TeacherQuestionBank')
 )
@@ -222,6 +226,12 @@ function App() {
             element={<TeacherExaminations />}
           />
 
+          {/* Create Examination */}
+          <Route
+            path="/teacher/exams/create"
+            element={<CreateExamPage />}
+          />
+
           <Route
             path="/teacher/questions"
             element={<TeacherQuestionBank />}
@@ -306,3 +316,4 @@ function App() {
 }
 
 export default App
+

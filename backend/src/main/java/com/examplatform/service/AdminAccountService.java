@@ -26,25 +26,30 @@ public class AdminAccountService {
 
     public AdminAccountService(
             UserRepository userRepository,
-            PasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder
+    ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
     }
 
     @Transactional(readOnly = true)
     public AdminProfileResponse getProfile(
-            Authentication authentication) {
+            Authentication authentication
+    ) {
         AppUser admin = requireAdmin(authentication);
+
         return toResponse(admin);
     }
 
     @Transactional
     public AdminProfileResponse updateProfile(
             Authentication authentication,
-            UpdateAdminProfileRequest request) {
+            UpdateAdminProfileRequest request
+    ) {
         AppUser admin = requireAdmin(authentication);
 
         String fullName = request.fullName().trim();
+
         String email = request.email()
                 .trim()
                 .toLowerCase(Locale.ROOT);
@@ -52,7 +57,8 @@ public class AdminAccountService {
         if (fullName.length() < 2) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Full name must contain at least 2 characters");
+                    "Full name must contain at least 2 characters"
+            );
         }
 
         if (!admin.getEmail().equalsIgnoreCase(email)
@@ -60,13 +66,15 @@ public class AdminAccountService {
 
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
-                    "Email address is already registered");
+                    "Email address is already registered"
+            );
         }
 
         admin.setFullName(fullName);
         admin.setEmail(email);
 
-        AppUser updatedAdmin = userRepository.saveAndFlush(admin);
+        AppUser updatedAdmin =
+                userRepository.saveAndFlush(admin);
 
         return toResponse(updatedAdmin);
     }
@@ -74,65 +82,96 @@ public class AdminAccountService {
     @Transactional
     public void changePassword(
             Authentication authentication,
-            ChangeAdminPasswordRequest request) {
+            ChangeAdminPasswordRequest request
+    ) {
         AppUser admin = requireAdmin(authentication);
 
+        // Verify the current password before making changes.
         if (!passwordEncoder.matches(
                 request.currentPassword(),
-                admin.getPassword())) {
+                admin.getPassword()
+        )) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Current password is incorrect");
+                    "Current password is incorrect"
+            );
         }
 
         String newPassword = request.newPassword();
 
-        if (newPassword.getBytes(StandardCharsets.UTF_8).length > 72) {
+        // BCrypt processes a maximum of 72 bytes.
+        if (newPassword
+                .getBytes(StandardCharsets.UTF_8)
+                .length > 72) {
+
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "New password must not exceed 72 UTF-8 bytes");
+                    "New password must not exceed 72 UTF-8 bytes"
+            );
         }
 
+        // Prevent reuse of the current password.
         if (passwordEncoder.matches(
                 newPassword,
-                admin.getPassword())) {
+                admin.getPassword()
+        )) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "New password must differ from current password");
+                    "New password must differ from current password"
+            );
         }
 
-        admin.setPassword(
-                passwordEncoder.encode(newPassword));
+        // Hash the replacement password.
+        String encodedPassword =
+                passwordEncoder.encode(newPassword);
+
+        admin.setPassword(encodedPassword);
+
+        // SECURITY:
+        // Increment the token version so previously
+        // issued JWTs can no longer authenticate.
+        //
+        // JWT generation includes tokenVersion.
+        // JwtAuthenticationFilter compares it with
+        // the current version from PostgreSQL.
+        //
+        // Both changes are saved in one transaction.
+        admin.incrementTokenVersion();
 
         userRepository.saveAndFlush(admin);
     }
 
-    private AppUser requireAdmin(Authentication authentication) {
-
+    private AppUser requireAdmin(
+            Authentication authentication
+    ) {
         if (authentication == null
                 || !authentication.isAuthenticated()) {
 
             throw new ResponseStatusException(
                     HttpStatus.UNAUTHORIZED,
-                    "Authentication required");
+                    "Authentication required"
+            );
         }
 
         AppUser user = userRepository
                 .findByEmailIgnoreCase(authentication.getName())
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.UNAUTHORIZED,
-                        "Invalid session"));
+                        "Invalid session"
+                ));
 
         if (!user.isEnabled()) {
             throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN,
-                    "Account is disabled");
+                    "Account is disabled"
+            );
         }
 
         if (user.getRole() != Role.ADMIN) {
             throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN,
-                    "Administrator access required");
+                    "Administrator access required"
+            );
         }
 
         return user;
@@ -144,6 +183,7 @@ public class AdminAccountService {
                 user.getFullName(),
                 user.getEmail(),
                 user.getRole(),
-                user.isEnabled());
+                user.isEnabled()
+        );
     }
 }

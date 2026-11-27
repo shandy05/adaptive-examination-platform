@@ -26,7 +26,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     public JwtAuthenticationFilter(
             JwtService jwtService,
-            UserRepository userRepository) {
+            UserRepository userRepository
+    ) {
         this.jwtService = jwtService;
         this.userRepository = userRepository;
     }
@@ -35,12 +36,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     protected void doFilterInternal(
             HttpServletRequest request,
             HttpServletResponse response,
-            FilterChain filterChain) throws ServletException, IOException {
+            FilterChain filterChain
+    ) throws ServletException, IOException {
 
-        final String authHeader = request.getHeader("Authorization");
+        String authHeader = request.getHeader("Authorization");
 
-        if (authHeader == null
-                || !authHeader.startsWith("Bearer ")) {
+        if (
+                authHeader == null
+                || !authHeader.startsWith("Bearer ")
+        ) {
             filterChain.doFilter(request, response);
             return;
         }
@@ -50,40 +54,63 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         try {
             String email = jwtService.extractUsername(token);
 
-            if (email != null
+            if (
+                    email != null
                     && SecurityContextHolder
                             .getContext()
-                            .getAuthentication() == null) {
+                            .getAuthentication() == null
+            ) {
+
                 AppUser user = userRepository
                         .findByEmailIgnoreCase(email)
                         .orElse(null);
 
-                if (user != null
+                if (
+                        user != null
                         && user.isEnabled()
-                        && jwtService.isTokenValid(token, email)) {
-                    // The signed JWT user ID must match
-                    // the actual database account ID.
-                    //
-                    // This prevents an old token from
-                    // authenticating a different account
-                    // if its email address is reassigned.
-                    Long tokenUserId = jwtService.extractUserId(token);
+                        && jwtService.isTokenValid(token, email)
+                ) {
 
-                    if (tokenUserId != null
-                            && tokenUserId.equals(user.getId())) {
-                        // Always use the current database
-                        // role, not the role stored in JWT.
-                        //
-                        // Role changes take effect on
-                        // subsequent API requests.
-                        UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
-                                user.getEmail(),
-                                null,
-                                List.of(
-                                        new SimpleGrantedAuthority(
-                                                "ROLE_"
-                                                        + user.getRole()
-                                                                .name())));
+                    Long tokenUserId =
+                            jwtService.extractUserId(token);
+
+                    long tokenVersion =
+                            jwtService.extractTokenVersion(token);
+
+                    boolean userIdMatches =
+                            tokenUserId != null
+                            && tokenUserId.equals(user.getId());
+
+                    boolean tokenVersionMatches =
+                            tokenVersion == user.getTokenVersion();
+
+                    // Authentication succeeds only when:
+                    //
+                    // 1. The JWT signature and expiry are valid.
+                    // 2. The database user exists and is enabled.
+                    // 3. The signed user ID matches the database ID.
+                    // 4. The JWT token version matches the
+                    //    current version stored in PostgreSQL.
+                    //
+                    // Password changes increment tokenVersion,
+                    // invalidating all previously issued JWTs.
+
+                    if (
+                            userIdMatches
+                            && tokenVersionMatches
+                    ) {
+                        UsernamePasswordAuthenticationToken authentication =
+                                new UsernamePasswordAuthenticationToken(
+                                        user.getEmail(),
+                                        null,
+                                        List.of(
+                                                new SimpleGrantedAuthority(
+                                                        "ROLE_"
+                                                                + user.getRole()
+                                                                        .name()
+                                                )
+                                        )
+                                );
 
                         SecurityContextHolder
                                 .getContext()
@@ -94,9 +121,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         } catch (
                 io.jsonwebtoken.JwtException
-                | IllegalArgumentException exception) {
-            // Invalid tokens must never establish
-            // authenticated security context.
+                | IllegalArgumentException exception
+        ) {
+            // Reject invalid, expired, or malformed JWTs.
             SecurityContextHolder.clearContext();
         }
 

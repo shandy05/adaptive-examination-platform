@@ -2,7 +2,9 @@
 package com.examplatform.entity;
 
 import com.examplatform.enums.Role;
+
 import jakarta.persistence.*;
+
 import java.time.LocalDateTime;
 
 @Entity
@@ -28,6 +30,13 @@ public class AppUser {
 
     @Column(nullable = false)
     private boolean enabled = true;
+
+    // Used to revoke previously issued JWTs.
+    //
+    // This column is introduced by Flyway V6.
+    // Existing users receive token version 0.
+    @Column(name = "token_version", nullable = false)
+    private long tokenVersion = 0L;
 
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
@@ -82,6 +91,19 @@ public class AppUser {
 
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
+    }
+
+    public long getTokenVersion() {
+        return tokenVersion;
+    }
+
+    // Call after a successful password change
+    // to invalidate JWTs issued with an older version.
+    public void incrementTokenVersion() {
+        this.tokenVersion = Math.addExact(
+                this.tokenVersion,
+                1L
+        );
     }
 
     public LocalDateTime getCreatedAt() {

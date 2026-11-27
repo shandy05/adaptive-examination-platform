@@ -283,12 +283,6 @@ function StudentExamPage() {
 
   /*
    * Countdown timer.
-   *
-   * FIX: Extract stable values from the attempt object.
-   * The effect does not depend on the full attempt.
-   *
-   * This prevents the missing dependency warning
-   * and avoids unnecessary interval restarts.
    */
   const deadlineAt = attempt?.deadlineAt
   const attemptStatus = attempt?.status
@@ -319,6 +313,119 @@ function StudentExamPage() {
       window.clearInterval(intervalId)
     }
   }, [deadlineAt, attemptStatus, result])
+
+  /*
+   * Automatically load the final result when
+   * the countdown reaches zero.
+   *
+   * The backend scheduler finalizes overdue attempts
+   * every 30 seconds.
+   *
+   * Poll until the backend confirms SUBMITTED or EXPIRED.
+   */
+  const timeExpired =
+    remainingSeconds !== null &&
+    remainingSeconds <= 0
+
+  useEffect(() => {
+    if (
+      !validAttemptId ||
+      !timeExpired ||
+      attemptStatus !== 'IN_PROGRESS' ||
+      result !== null ||
+      submitting
+    ) {
+      return
+    }
+
+    let active = true
+    let retryTimer: number | undefined
+
+    const checkFinalization = async () => {
+      try {
+        const latestAttempt =
+          await studentExamService.getAttempt(
+            parsedAttemptId,
+          )
+
+        if (!active) {
+          return
+        }
+
+        if (
+          latestAttempt.status === 'SUBMITTED' ||
+          latestAttempt.status === 'EXPIRED'
+        ) {
+          const completedResult =
+            await studentExamService.getResult(
+              parsedAttemptId,
+            )
+
+          if (!active) {
+            return
+          }
+
+          const sortedQuestions = [
+            ...latestAttempt.questions,
+          ].sort(
+            (a, b) =>
+              a.questionOrder - b.questionOrder,
+          )
+
+          const persistedAnswers =
+            getPersistedAnswers(sortedQuestions)
+
+          setAttempt({
+            ...latestAttempt,
+            questions: sortedQuestions,
+          })
+
+          setSelectedAnswers(persistedAnswers)
+          setSavedAnswers({ ...persistedAnswers })
+          setResult(completedResult)
+          setError('')
+
+          return
+        }
+
+        setError('')
+      } catch (requestError) {
+        if (!active) {
+          return
+        }
+
+        setError(
+          getApiErrorMessage(
+            requestError,
+            'Unable to confirm examination expiration. Retrying automatically.',
+          ),
+        )
+      }
+
+      if (active) {
+        retryTimer = window.setTimeout(() => {
+          void checkFinalization()
+        }, 3000)
+      }
+    }
+
+    void checkFinalization()
+
+    return () => {
+      active = false
+
+      if (retryTimer !== undefined) {
+        window.clearTimeout(retryTimer)
+      }
+    }
+  }, [
+    attemptStatus,
+    parsedAttemptId,
+    result,
+    submitting,
+    timeExpired,
+    validAttemptId,
+  ])
 
   /*
    * Examination state.
@@ -352,10 +459,6 @@ function StudentExamPage() {
     (question) =>
       savedAnswers[question.questionId] !== undefined,
   ).length
-
-  const timeExpired =
-    remainingSeconds !== null &&
-    remainingSeconds <= 0
 
   const attemptActive =
     attempt?.status === 'IN_PROGRESS'
@@ -554,6 +657,7 @@ function StudentExamPage() {
     if (
       !attempt ||
       !attemptActive ||
+      timeExpired ||
       submitting ||
       savingQuestionId !== null ||
       loadingNext
@@ -568,7 +672,7 @@ function StudentExamPage() {
         savedAnswers[Number(questionId)] !== optionId,
     )
 
-    if (unsavedSelectionExists && !timeExpired) {
+    if (unsavedSelectionExists) {
       setError(
         'You have an unsaved answer. Save it before submitting your examination.',
       )
@@ -581,11 +685,9 @@ function StudentExamPage() {
       adaptiveTarget !== null &&
       questions.length < adaptiveTarget
 
-    const message = timeExpired
-      ? 'Your examination time has expired. Finalize your attempt now?'
-      : incompleteAdaptive
-        ? `Only ${questions.length} of ${adaptiveTarget} adaptive questions have been delivered. Submit the examination early?`
-        : 'Submit your examination? You will not be able to change your answers afterward.'
+    const message = incompleteAdaptive
+      ? `Only ${questions.length} of ${adaptiveTarget} adaptive questions have been delivered. Submit the examination early?`
+      : 'Submit your examination? You will not be able to change your answers afterward.'
 
     if (!window.confirm(message)) {
       return
@@ -1011,8 +1113,9 @@ function StudentExamPage() {
             >
               The examination deadline has passed.
               You can no longer save answers or request
-              adaptive questions. Submit the attempt
-              to finalize evaluation.
+              adaptive questions. Your saved answers are
+              being finalized automatically. The final
+              result will appear here when ready.
             </div>
           )}
 
@@ -1231,6 +1334,7 @@ function StudentExamPage() {
                 onClick={() => void handleSubmit()}
                 disabled={
                   submitting ||
+                  timeExpired ||
                   savingQuestionId !== null ||
                   loadingNext
                 }

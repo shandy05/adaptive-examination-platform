@@ -13,7 +13,8 @@ import java.util.Arrays;
 
 @Configuration
 @EnableWebSocketMessageBroker
-public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
+public class WebSocketConfig
+                implements WebSocketMessageBrokerConfigurer {
 
         private final WebSocketAuthInterceptor webSocketAuthInterceptor;
 
@@ -21,13 +22,23 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
         private final WebSocketOutboundSecurityInterceptor webSocketOutboundSecurityInterceptor;
 
-        @Value("${WS_ALLOWED_ORIGINS:http://localhost:5173}")
-        private String allowedOrigins = "http://localhost:5173";
+        /*
+         * Development:
+         * Continue supporting WS_ALLOWED_ORIGINS,
+         * with localhost as the development fallback.
+         *
+         * Production:
+         * application-prod.properties explicitly defines
+         * app.websocket.allowed-origins without a fallback.
+         */
+        @Value("${app.websocket.allowed-origins:${WS_ALLOWED_ORIGINS:http://localhost:5173}}")
+        private String allowedOrigins;
 
         public WebSocketConfig(
                         WebSocketAuthInterceptor webSocketAuthInterceptor,
                         WebSocketSessionValidationInterceptor webSocketSessionValidationInterceptor,
                         WebSocketOutboundSecurityInterceptor webSocketOutboundSecurityInterceptor) {
+
                 this.webSocketAuthInterceptor = webSocketAuthInterceptor;
 
                 this.webSocketSessionValidationInterceptor = webSocketSessionValidationInterceptor;
@@ -38,29 +49,42 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         @Override
         public void configureMessageBroker(
                         MessageBrokerRegistry config) {
-                config.enableSimpleBroker("/topic", "/queue");
 
-                config.setApplicationDestinationPrefixes("/app");
+                config.enableSimpleBroker(
+                                "/topic",
+                                "/queue");
 
-                config.setUserDestinationPrefix("/user");
+                config.setApplicationDestinationPrefixes(
+                                "/app");
+
+                config.setUserDestinationPrefix(
+                                "/user");
         }
 
         @Override
         public void registerStompEndpoints(
                         StompEndpointRegistry registry) {
+
                 String[] originPatterns = Arrays.stream(
                                 allowedOrigins.split(","))
                                 .map(String::trim)
                                 .filter(origin -> !origin.isBlank())
                                 .toArray(String[]::new);
 
+                if (originPatterns.length == 0) {
+                        throw new IllegalStateException(
+                                        "At least one WebSocket allowed origin must be configured");
+                }
+
                 registry.addEndpoint("/ws")
-                                .setAllowedOriginPatterns(originPatterns);
+                                .setAllowedOriginPatterns(
+                                                originPatterns);
         }
 
         @Override
         public void configureClientInboundChannel(
                         ChannelRegistration registration) {
+
                 registration.interceptors(
                                 webSocketAuthInterceptor,
                                 webSocketSessionValidationInterceptor);
@@ -69,6 +93,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         @Override
         public void configureClientOutboundChannel(
                         ChannelRegistration registration) {
+
                 registration.interceptors(
                                 webSocketOutboundSecurityInterceptor);
         }

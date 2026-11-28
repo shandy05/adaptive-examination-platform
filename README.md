@@ -538,3 +538,14 @@ Docker deployment, and major manual security workflows have been verified.
 Remaining portfolio-release tasks include documentation screenshots and a final
 Git review. Public production hosting, TLS, operational monitoring, backup
 strategy, and additional hardening are future work.
+
+## Application Screenshots
+
+### Teacher Dashboard
+
+![ExamSphere Teacher Dashboard](docs/screenshots/teacher-dashboard.png)
+
+### Admin Dashboard
+
+![ExamSphere Admin Dashboard](docs/screenshots/admin-dashboard.png)
+

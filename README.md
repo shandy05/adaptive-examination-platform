@@ -541,6 +541,10 @@ strategy, and additional hardening are future work.
 
 ## Application Screenshots
 
+### Student Dashboard
+
+![ExamSphere Student Dashboard](docs/screenshots/student-dashboard.png)
+
 ### Teacher Dashboard
 
 ![ExamSphere Teacher Dashboard](docs/screenshots/teacher-dashboard.png)

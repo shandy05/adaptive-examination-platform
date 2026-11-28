@@ -553,3 +553,7 @@ strategy, and additional hardening are future work.
 
 ![ExamSphere Admin Dashboard](docs/screenshots/admin-dashboard.png)
 
+
+### Real-Time Examination Monitoring
+
+![ExamSphere WebSocket Live Monitoring](docs/screenshots/live-monitoring.png)

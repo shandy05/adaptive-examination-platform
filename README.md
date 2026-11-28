@@ -11,12 +11,16 @@ activity in real time, and analyze student performance.
 Students can access assigned examinations, complete adaptive
 or fixed assessments, and review their results.
 
+**Current release:** The application has been validated in a **local Docker Compose**
+environment. Public hosting is not part of this release; additional hardening
+is required before exposing the system to the internet.
+
 ## Technology Stack
 
 ### Backend
 
 - Java 21
-- Spring Boot 4
+- Spring Boot 4.1.x
 - Spring Security
 - JWT Authentication
 - Spring Data JPA
@@ -56,7 +60,7 @@ or fixed assessments, and review their results.
 - Role-based authorization
 - ADMIN, TEACHER, and STUDENT roles
 - Protected frontend routes
-- Disabled-account checks
+- Disabled-account checks and JWT revocation after account changes
 - Authentication rate limiting
 
 ### Admin Portal
@@ -116,8 +120,11 @@ Supported monitoring channels include:
 - Student submission notifications
 - Student answer progress notifications
 
-WebSocket connections require JWT authentication during
-the STOMP CONNECT operation.
+WebSocket connections require JWT authentication during the STOMP `CONNECT`
+operation. Subscription and message authorization enforce role and exam access:
+admins can access existing examinations; teachers can access exams they own;
+students need active assignments and cannot subscribe to sensitive progress or
+submission broadcasts.
 
 ## System Architecture
 
@@ -186,6 +193,7 @@ adaptive-examination-platform/
 |       |-- ci.yml
 |
 |-- docker-compose.yml
+|-- compose.local-origins.yml
 |-- README.md
 ```
 
@@ -199,7 +207,8 @@ Install the following tools:
 - Docker Desktop
 - Git
 
-Maven can be run through the included Maven wrapper.
+Maven can be run through the included Maven wrapper (`backend/mvnw`), so a
+separate system-wide Maven installation is not required.
 
 ## Running with Docker
 
@@ -231,35 +240,43 @@ Keep credentials outside Git.
 If PostgreSQL already has a persistent database volume, use
 the password configured when that database was initialized.
 
-### Start the Application
+### Start the Application (Local Docker)
+
+For the verified local configuration, use **both** the base Compose file and
+the local-origin override. The override allows the local frontend origin for
+REST CORS and WebSocket connections.
 
 From the project root:
 
 ```bash
-docker compose up -d --build
+docker compose -f docker-compose.yml -f compose.local-origins.yml up -d --build
 ```
+
+The environment variables above must be available to Docker Compose (for
+example, exported in the Terminal or provided in a local, Git-ignored `.env`
+file). Do not commit credentials.
 
 Check container health:
 
 ```bash
-docker compose ps
+docker compose -f docker-compose.yml -f compose.local-origins.yml ps
 ```
 
 ### Application URLs
 
 | Service | Local Address |
 |---|---|
-| React frontend | http://localhost:8082 |
-| Spring Boot backend | http://localhost:8081 |
-| PostgreSQL | localhost:5432 |
-| Backend health | http://localhost:8081/actuator/health |
+| React frontend | http://127.0.0.1:8082 |
+| Spring Boot backend | http://127.0.0.1:8081 |
+| PostgreSQL | 127.0.0.1:5432 |
+| Backend health | http://127.0.0.1:8081/actuator/health |
 
 The Docker services are bound to localhost for development.
 
 ### Verify Backend Health
 
 ```bash
-curl http://localhost:8081/actuator/health
+curl http://127.0.0.1:8081/actuator/health
 ```
 
 Expected application status:
@@ -275,7 +292,7 @@ Additional health groups may be included.
 ### Stop Containers
 
 ```bash
-docker compose down
+docker compose -f docker-compose.yml -f compose.local-origins.yml down
 ```
 
 This preserves the named PostgreSQL data volume.
@@ -377,9 +394,10 @@ The backend includes:
 - Stateless JWT authentication
 - BCrypt password verification
 - Role-based endpoint authorization
-- Disabled-user checks
+- Disabled-user checks and token-version invalidation on role/status changes
+- Exam ownership and active-assignment authorization
 - REST CORS configuration
-- WebSocket origin restrictions
+- WebSocket origin restrictions and STOMP `CONNECT` / `SUBSCRIBE` / `SEND` checks
 - Authentication rate limiting
 
 Current single-instance rate limits:
@@ -408,10 +426,10 @@ The backend test suite covers authentication, examinations,
 question rules, attempts, adaptive selection, scheduling,
 analytics, exception handling, and WebSocket security.
 
-Last locally verified result:
+Last locally verified result (28 November 2026):
 
 ```text
-Tests run: 185
+Tests run: 263
 Failures: 0
 Errors: 0
 Skipped: 0
@@ -428,8 +446,32 @@ npm run lint
 npm run build
 ```
 
-The production frontend supports route-based lazy loading
-to reduce the initial JavaScript bundle size.
+The production frontend supports route-based lazy loading to reduce the
+initial JavaScript bundle size. The latest locally verified Vite build
+transformed **2,251 modules** successfully.
+
+### Manual Regression and Security Checks
+
+The local Docker application was also checked through the browser and API:
+
+- Admin, Teacher, and Student dashboard regression checks completed without
+  reported new console errors.
+- Fixed-mode exam creation, assignment, submission, results, and expiry checked.
+- Duplicate submission blocked; submitted answers remained unchanged after an
+  attempted API modification.
+- Cross-student attempt access and unauthenticated attempt access rejected.
+- Unassigned students blocked from starting exams; no unauthorized attempt
+  record created.
+- Assigned student blocked from starting a completed examination; no attempt
+  record created.
+- Revoked JWT remained invalid after an account was re-enabled; fresh login
+  produced a usable token.
+- Anonymous STOMP connection and student subscription to a teacher-only
+  monitoring topic rejected.
+- Teacher dashboard displayed a real-time submission notification.
+
+These are manual verification results, not a substitute for automated browser
+end-to-end tests or an external security assessment.
 
 ## Continuous Integration
 
@@ -437,8 +479,8 @@ ExamSphere includes a GitHub Actions workflow:
 
 `.github/workflows/ci.yml`
 
-The workflow runs automatically on pushes and pull requests
-targeting the `main` branch.
+The workflow is configured for pushes and pull requests targeting `main`.
+Check the repository's Actions page for the current hosted run status.
 
 It checks:
 
@@ -489,9 +531,10 @@ https://github.com/shandy05/adaptive-examination-platform
 
 ExamSphere is under active development.
 
-The primary application modules, Docker deployment,
-and automated CI checks have been implemented and tested
-locally.
+The core Admin, Teacher, and Student application modules are implemented.
+The backend (263 passing tests), frontend production build, local three-service
+Docker deployment, and major manual security workflows have been verified.
 
-Public production deployment and final security hardening
-remain in progress.
+Remaining portfolio-release tasks include documentation screenshots and a final
+Git review. Public production hosting, TLS, operational monitoring, backup
+strategy, and additional hardening are future work.
